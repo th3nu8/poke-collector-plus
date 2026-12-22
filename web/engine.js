@@ -168,6 +168,19 @@ async function search(q){await cards();const w=norm(q).split(' ').filter(Boolean
   for(let i=0;i<DB.cards.length&&o.length<400;i++){const c=DB.cards[i],s=DB.sets[c[2]],h=' '+norm(c[0]+' '+s[0]+' '+c[1]+' '+s[1]+' '+s[3]);if(w.every(x=>h.includes(' '+x)))o.push(i)}
   const l=norm(q);return o.sort((a,b)=>(norm(DB.cards[b][0])===l)-(norm(DB.cards[a][0])===l)||DB.sets[DB.cards[b][2]][2]-DB.sets[DB.cards[a][2]][2]).slice(0,30).map(card)}
 
+/* ---- looks: every card's picture as a tiny fingerprint, so a live frame can be recognised without reading any text ---- */
+const LW=64,LH=88,CX=8,CY=11;
+function look(im){ // im is the flat card at LW x LH. Edges by direction in 8x11 cells, evened out locally, plus the colour of each cell
+  const d=im.data,g=new Float32Array(LW*LH),f=new Float32Array(CX*CY*10);for(let i=0;i<g.length;i++)g[i]=Math.sqrt(d[i*4]*.3+d[i*4+1]*.55+d[i*4+2]*.15);
+  for(let y=1;y<LH-1;y++)for(let x=1;x<LW-1;x++){const i=y*LW+x,a=g[i+1]-g[i-1],b=g[i+LW]-g[i-LW],m=Math.sqrt(a*a+b*b);if(m<.05)continue;
+    let t=(Math.atan2(b,a)/Math.PI+1)*4;const t0=t|0,tf=t-t0,u=(x+.5)/8-.5,v=(y+.5)/8-.5,u0=Math.floor(u),v0=Math.floor(v),uf=u-u0,vf=v-v0;
+    for(let p=0;p<2;p++)for(let q=0;q<2;q++){const cx=u0+p,cy=v0+q;if(cx<0||cy<0||cx>=CX||cy>=CY)continue;const w=m*(p?uf:1-uf)*(q?vf:1-vf),k=(cy*CX+cx)*8;f[k+(t0&7)]+=w*(1-tf);f[k+(t0+1&7)]+=w*tf}}
+  const e=new Float32Array(CX*CY);for(let c=0;c<e.length;c++){let s=0;for(let k=0;k<8;k++)s+=f[c*8+k]**2;e[c]=s}
+  const o=new Float32Array(CX*CY*10);for(let cy=0;cy<CY;cy++)for(let cx=0;cx<CX;cx++){let s=0,n=0;for(let y=Math.max(0,cy-1);y<=Math.min(CY-1,cy+1);y++)for(let x=Math.max(0,cx-1);x<=Math.min(CX-1,cx+1);x++){s+=e[y*CX+x];n++}const z=1/Math.sqrt(s/n+4),c=(cy*CX+cx)*8;for(let k=0;k<8;k++)o[c+k]=Math.sqrt(f[c+k]*z)}
+  const B=CX*CY*8,C=[0,0];for(let cy=0;cy<CY;cy++)for(let cx=0;cx<CX;cx++){let r=0,G=0,b=0;for(let y=0;y<8;y++)for(let x=0;x<8;x++){const i=((cy*8+y)*LW+cx*8+x)*4;r+=d[i];G+=d[i+1];b+=d[i+2]}const s=r+G+b+1500,j=B+(cy*CX+cx)*2;o[j]=(r-G)/s;o[j+1]=(b-(r+G)/2)/s;C[0]+=o[j];C[1]+=o[j+1]}
+  for(let c=0;c<CX*CY;c++){o[B+c*2]=(o[B+c*2]-C[0]/(CX*CY))*3;o[B+c*2+1]=(o[B+c*2+1]-C[1]/(CX*CY))*3}
+  return o}
+
 /* ---- condition, measured from pixels ---- */
 function measure(im,q){
   const W=900,H=1257,c=warp(im,q,W,H),d=c.data,at=(x,y)=>(y*W+x)*4,sides=[],max=Math.round(W*.15),px=(s,k,p)=>s===0?at(p,k):s===1?at(W-1-p,k):s===2?at(k,p):at(k,H-1-p);
@@ -204,5 +217,5 @@ function grade(f,b,surface){
 }
 function alike(im,q,ref){ // how closely a photo matches a card picture, 0 to 1: colours compared cell by cell, lighting evened out
   const X=18,Y=25,a=warp(im,q,X*6,Y*6),w=ref.width,h=ref.height,b=warp(ref,[[0,0],[w,0],[w,h],[0,h]],X*6,Y*6),cells=m=>{const o=[];for(let c=0;c<3;c++){const v=[];for(let y=1;y<Y-1;y++)for(let x=1;x<X-1;x++){let s=0;for(let j=0;j<6;j++)for(let i=0;i<6;i++)s+=m.data[((y*6+j)*X*6+x*6+i)*4+c];v.push(s/36)}const n=v.length,u=v.reduce((p,z)=>p+z,0)/n,d=Math.sqrt(v.reduce((p,z)=>p+(z-u)**2,0)/n)||1;o.push(...v.map(z=>(z-u)/d))}return o},A=cells(a),B=cells(b);return Math.max(0,A.reduce((s,v,i)=>s+v*B[i],0)/A.length)}
-return{alike,pixels,findCard,locate,refine,find,split,scan,warp,canvas,load,cards,read,match,search,measure,grade};
+return{look,alike,pixels,findCard,locate,refine,find,split,scan,warp,canvas,load,cards,read,match,search,measure,grade};
 })();

@@ -1,0 +1,24 @@
+name: Build picture fingerprints
+on:
+  push:
+    branches: [looks-build]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  looks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/cache@v4
+        with: { path: pics, key: "pics-${{ github.run_id }}", restore-keys: pics- }
+      - run: pip install --break-system-packages -q numpy opencv-python-headless && python3 tools/looks/build.py
+      - name: Hand over the result
+        if: always()
+        run: |
+          mkdir -p /tmp/out && cp web/looks.bin /tmp/looks/report.txt /tmp/out/ 2>/dev/null || true
+          cd /tmp/out && git init -q -b looks-result && git add -A && git -c user.name=build -c user.email=build@users.noreply.github.com commit -qm "Fingerprints from run ${{ github.run_id }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" looks-result
