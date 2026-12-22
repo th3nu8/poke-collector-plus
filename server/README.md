@@ -19,7 +19,8 @@ Settings are in `/opt/poke-collector-plus/.env`. After a change: `systemctl rest
 | Prices | TCGCSV (TCGplayer market prices, near mint) | once a day |
 | Card pictures | pokemontcg.io, Scrydex, TCGdex | once per card, then kept |
 | Stores | OpenStreetMap through public Overpass servers, or Photon when those are full | once a week per area |
-| Shelf stock | sightings posted by people on your server | shown for 3 days |
+| Card shop stock | product lists the shops publish on Shopify or WooCommerce sites | every 30 minutes while someone looks |
+| Best Buy and Kroger stock | their official APIs, with your free keys in `.env` | every 30 to 60 minutes while someone looks |
 | Local listings | eBay Browse API, if you add keys | each search |
 
 The public Overpass server is meant for light use. If many people join, set `OVERPASS_URL` to your own (several can be listed with commas).
