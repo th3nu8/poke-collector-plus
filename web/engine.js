@@ -200,7 +200,8 @@ function nearest(y){const{n,D,K}=LB,top=[];let lo=-1;for(let a=0,k=0;a<n;a++){le
     if(s>lo){let i=top.length;while(i&&top[i-1].s<s)i--;top.splice(i,0,{a,s});if(top.length>12)top.pop();if(top.length===12)lo=top[11].s}}for(const t of top)t.s/=254;return top}
 const rich=im=>{const d=im.data;let n=0;for(let cy=0;cy<CY;cy++)for(let cx=0;cx<CX;cx++){let s=0,q=0;for(let y=0;y<8;y++)for(let x=0;x<8;x++){const i=((cy*8+y)*LW+cx*8+x)*4,v=d[i]*.3+d[i+1]*.55+d[i+2]*.15;s+=v;q+=v*v}if(q/64-(s/64)**2>49)n++}return n/(CX*CY)}; // share of the card with something printed on it: a plain box is not a card
 /* half-size copies, so a big card is averaged down instead of skipped over */
-function levels(im){const o=[im];while(Math.min(o.at(-1).width,o.at(-1).height)>150){const a=o.at(-1),w=a.width>>1,h=a.height>>1,d=new Uint8ClampedArray(w*h*4),s=a.data,W=a.width*4;for(let y=0,k=0;y<h;y++)for(let x=0;x<w;x++,k+=4){const i=y*2*W+x*8;for(let c=0;c<3;c++)d[k+c]=(s[i+c]+s[i+4+c]+s[i+W+c]+s[i+W+4+c]+2)>>2;d[k+3]=255}o.push({width:w,height:h,data:d})}return o}
+function levels2(a){const w=a.width>>1,h=a.height>>1,d=new Uint8ClampedArray(w*h*4),s=a.data,W=a.width*4;for(let y=0,k=0;y<h;y++)for(let x=0;x<w;x++,k+=4){const i=y*2*W+x*8;for(let c=0;c<3;c++)d[k+c]=(s[i+c]+s[i+4+c]+s[i+W+c]+s[i+W+4+c]+2)>>2;d[k+3]=255}return{width:w,height:h,data:d}}
+function levels(im){const o=[im];while(Math.min(o.at(-1).width,o.at(-1).height)>150)o.push(levels2(o.at(-1)));return o}
 function small(P,q){const w=Math.sqrt(quadArea(q)/1.4),l=Math.min(P.length-1,Math.max(0,Math.floor(Math.log2(w/70)))),k=1/2**l;return warp(P[l],q.map(p=>[p[0]*k,p[1]*k]),LW,LH)}
 const peek=(P,q)=>print(look(small(P,q)));
 /* which card is this? qs are outlines in im. Answers with the best match, its lead over the next different picture, and printings that look the same */
@@ -210,19 +211,29 @@ function recognize(im,qs){if(!LB)return null;const P=levels(im);let best=null;
   if(best.s>.3&&best.s<.8){const a=best.N[0].a;let q=best.q,s=best.s;const r=Math.sqrt(quadArea(q)/1.4);for(const d of[.02,.01])for(let i=0;i<4;i++)for(const[x,y]of[[1,0],[-1,0],[0,1],[0,-1]]){const z=q.map((p,j)=>j===i?[p[0]+x*d*r,p[1]+y*d*r]:p),v=dot(peek(P,z),a);if(v>s+.002){s=v;q=z}}if(q!==best.q){const N=nearest(peek(P,q));if(N[0].s>best.s)best={q,s:N[0].s,N}}}
   const t=best.N[0],next=best.N.find(o=>o!==t&&kin(o.a,t.a)<=.8);return{quad:best.q,i:LB.ids[t.a],score:t.s,lead:next?t.s-next.s:.5,rich:rich(small(P,best.q))}}
 const sure=r=>!!r&&r.score>.74&&r.lead>.1&&r.rich>.6,likely=r=>!!r&&r.score>.64&&r.lead>.08&&r.rich>.6;
+/* the card's real outer edge. A match only needs roughly the right outline, and the line printed inside the border is roughly right, so look again up close */
+function edge(im,q,i,how=3){const xs=q.map(p=>p[0]),ys=q.map(p=>p[1]),w=Math.sqrt(quadArea(q)/1.4),m=w*.2,x=Math.max(0,Math.min(...xs)-m|0),y=Math.max(0,Math.min(...ys)-m|0),W=Math.min(im.width-x,Math.max(...xs)-x+m|0),H=Math.min(im.height-y,Math.max(...ys)-y+m|0),d=new Uint8ClampedArray(W*H*4);
+  for(let r=0;r<H;r++)d.set(im.data.subarray(((y+r)*im.width+x)*4,((y+r)*im.width+x+W)*4),r*W*4);
+  const P=levels({width:W,height:H,data:d}),k=Math.min(1,440/Math.max(W,H)),n=Math.max(0,P.findLastIndex(l=>l.width>=W*k)),B=P[n],cw=Math.round(W*k),ch=Math.round(H*k),c=warp(B,[[0,0],[B.width,0],[B.width,B.height],[0,B.height]],cw,ch),to=p=>[(p[0]-x)*k,(p[1]-y)*k],back=p=>[p[0]/k,p[1]/k],L=[];
+  if(how&1)L.push(grow(edges(c),c,q.map(to)).Q);if(how&2){const f=locate(c);if(f.ok)L.push(f.quad)}
+  const a=LB?LB.ids.indexOf(i):-1;let best=null;for(const Q of L){const o=turn(Q.map(back),q.map(p=>[p[0]-x,p[1]-y])),s=Math.sqrt(quadArea(o)/quadArea(q));if(s<.93||s>1.3)continue;const v=a<0?1:dot(peek(P,o),a);if(!best||v>best.v+.03||v>best.v-.03&&s>best.s)best={q:o.map(p=>[p[0]+x,p[1]+y]),v,s}}
+  return refine(im,best&&best.v>.5?best.q:q,.012)}
+const turn=(Q,q)=>{let b=Q,m=1e18;for(let r=0;r<4;r++){const z=[0,1,2,3].map(i=>Q[(i+r)%4]),d=z.reduce((s,p,i)=>s+Math.hypot(p[0]-q[i][0],p[1]-q[i][1]),0);if(d<m){m=d;b=z}}return b}; // same corner first
 /* every printing with this picture, closest first. Also the ones that share name, attacks and artist, since a few pictures in the public list are wrong */
 function prints(i){const c=DB.cards[i],a=LB.ids.indexOf(i),o=[[i,1]];for(let b=0;b<LB.n;b++){const k=LB.ids[b];if(k===i)continue;const x=DB.cards[k],v=kin(a,b);if(v>.8||x[0]===c[0]&&x[6]===c[6]&&(v>.5||c[5]&&x[4]===c[4]&&x[5]===c[5]))o.push([k,v])}return o.sort((x,y)=>y[1]-x[1]).slice(0,24).map(x=>({...card(x[0]),score:9}))}
 /* the number in the corner says which printing it is */
 async function tell(im,q,list){const num=s=>s.replace(/^([A-Z]*)0+(?=\d)/,'$1'),of=c=>c.number.split('/').map(num).join('/'),near1=(a,b)=>a.length===b.length&&[...a].filter((v,i)=>v!==b[i]).length===1;
   const eye=async(r,W,f,psm)=>{await worker.setParameters({tessedit_pageseg_mode:psm});const H=Math.round(W*(r[3]-r[1])/(r[2]-r[0])*1.397);return(await worker.recognize(canvas(f(warp(im,q,W,H,r))))).data.text};
-  const lv=R=>x=>level(x,R);for(const p of[[[.02,.915,.98,.985],1500,ink,'6'],[[.62,.925,.98,.985],900,lv(26),'6'],[[.02,.925,.42,.99],1000,lv(26),'6'],[[.62,.93,.98,.98],1200,ink,'7']]){
+  const lv=R=>x=>level(x,R),old=[[[.74,.93,.97,.962],620,ink,'7'],[[.55,.93,.97,.962],1000,ink,'7'],[[.55,.93,.97,.962],1000,lv(60),'7']],now=[[[.03,.93,.42,.965],900,ink,'7'],[[.03,.925,.42,.985],900,lv(50),'6']];
+  for(const p of[...(+list[0].year>=2017?[...now,...old]:[...old,...now]),[[.02,.915,.98,.985],1500,ink,'6'],[[.62,.925,.98,.985],900,lv(26),'6']]){
     const t=(await eye(...p)).replace(/[oO](?=[\d/])|(?<=[\d/])[oO]/g,'0').replace(/[lI|](?=\d)|(?<=\d)[lI|](?=[\d/])/g,'1'),P=[...t.matchAll(/([A-Z]{0,4}\d{1,3})\s?[\/\\]\s?([A-Z]{0,3}\d{2,3})/g)].map(m=>[num(m[1]),num(m[2])]);
     let h=list.filter(c=>P.some(p=>p.join('/')===of(c)));if(!h.length)h=list.filter(c=>P.some(([a,b])=>{const[x,y]=of(c).split('/');return y&&(a===x&&near1(b,y)||b===y&&a.length>1&&near1(a,x))}));
+    if(!h.length){const raw=t.replace(/[^\d\/\n]/g,' ');h=list.filter(c=>{const[x,y]=of(c).split('/');return y&&/^\d+$/.test(x)&&new RegExp('(^|\\D|1)0*'+x+'[17/]0*'+y+'(?!\\d{2})').test(raw)})} // the slash is easily taken for a 1 or a 7
     if(h.length===1)return h[0]}return null}
 /* a still photo: fingerprint first, reading only when that is unsure */
 async function quick(bmp){await Promise.all([cards(),looks()]);const im=pixels(bmp,720),sm=levels(im),lv=sm.find(l=>Math.max(l.width,l.height)<=400)||sm.at(-1),k=im.width/lv.width,W=im.width,H=im.height,qs=outlines(lv,8).map(o=>o.q.map(p=>[p[0]*k,p[1]*k]));if(Math.abs(W/H-.716)<.08)qs.push([[0,0],[W,0],[W,H],[0,H]]);
   let r=recognize(im,qs);if(!likely(r)){const f=locate(pixels(bmp,700)),z=W/Math.min(W,Math.round(700*W/Math.max(W,H)));if(f.ok)r=recognize(im,[f.quad.map(p=>[p[0]*z,p[1]*z])])}if(!likely(r))return null;
-  const big=pixels(bmp,2600),z=big.width/W;return{im:big,quad:refine(big,r.quad.map(p=>[p[0]*z,p[1]*z]),.02),ok:true,i:r.i}}
+  const big=pixels(bmp,2600),z=big.width/W;return{im:big,quad:edge(big,r.quad.map(p=>[p[0]*z,p[1]*z]),r.i),ok:true,i:r.i}}
 
 /* ---- condition, measured from pixels ---- */
 function measure(im,q){
@@ -260,5 +271,5 @@ function grade(f,b,surface){
 }
 function alike(im,q,ref){ // how closely a photo matches a card picture, 0 to 1: colours compared cell by cell, lighting evened out
   const X=18,Y=25,a=warp(im,q,X*6,Y*6),w=ref.width,h=ref.height,b=warp(ref,[[0,0],[w,0],[w,h],[0,h]],X*6,Y*6),cells=m=>{const o=[];for(let c=0;c<3;c++){const v=[];for(let y=1;y<Y-1;y++)for(let x=1;x<X-1;x++){let s=0;for(let j=0;j<6;j++)for(let i=0;i<6;i++)s+=m.data[((y*6+j)*X*6+x*6+i)*4+c];v.push(s/36)}const n=v.length,u=v.reduce((p,z)=>p+z,0)/n,d=Math.sqrt(v.reduce((p,z)=>p+(z-u)**2,0)/n)||1;o.push(...v.map(z=>(z-u)/d))}return o},A=cells(a),B=cells(b);return Math.max(0,A.reduce((s,v,i)=>s+v*B[i],0)/A.length)}
-return{look,looks,openLooks,levels,outlines,recognize,sure,likely,prints,tell,card,alike,pixels,findCard,locate,refine,find,split,scan,warp,canvas,load,cards,read,match,search,measure,grade};
+return{edge,look,looks,openLooks,levels,outlines,recognize,sure,likely,prints,tell,card,alike,pixels,findCard,locate,refine,find,split,scan,warp,canvas,load,cards,read,match,search,measure,grade};
 })();

@@ -50,7 +50,7 @@ $('q').oninput=$('sort').onchange=list;$('grid').onclick=e=>{const b=e.target.cl
 const fail=m=>Object.assign(new Error(m),{friendly:m}),oops=e=>e?.friendly||'Something went wrong. Try again.';
 const jpg=(cv,q=.9)=>new Promise((y,n)=>cv.toBlob(b=>b?y(b):n(fail('That photo could not be read.')),'image/jpeg',q));
 const open=async f=>{if(f instanceof HTMLCanvasElement)return f;try{return await createImageBitmap(f)}catch{throw fail('That photo could not be opened.')}};
-const flat=(s,w=860)=>jpg(Engine.canvas(Engine.warp(s.im,s.quad,w,Math.round(w*1.397))));   // s = {im, quad}
+const flat=(s,w=860)=>jpg(Engine.canvas(Engine.warp(s.im,s.quad,w,Math.round(w*1.397),[-.012,-.009,1.012,1.009])));   // s = {im, quad}
 const flatURL=async s=>URL.createObjectURL(await flat(s,500));
 let onpick=null;function pick(cam,fn){onpick=fn;const f=$(cam?'cam':'lib');f.value='';f.click()}
 $('cam').onchange=$('lib').onchange=e=>{const f=e.target.files[0];if(f&&onpick)onpick(f)};
@@ -93,10 +93,10 @@ function sawFrame(r){const me=CAM;if(!me||r.id!==me.id)return;const W=me.small.w
     if(!r.ready)hint('Getting ready');else if(!q)t>900&&hint(me.rows.length?'Next card':'Fit the card in the frame');else if(wide>.9)hint('Move back');else if(t>4500)hint('Tap the button to read it');else if(t>1200){hint('Hold still');refocus((q[0][0]+q[2][0])/2/W,(q[0][1]+q[2][1])/2/H)}if(!q&&t>4500)me.since=now-1000}
   requestAnimationFrame(()=>nextFrame(me))}
 /* a card was recognised in the frame we are holding */
-function cut(me,q){const z=me.hold.width/me.small.width,Q=q.map(p=>[p[0]*z,p[1]*z]),xs=Q.map(p=>p[0]),ys=Q.map(p=>p[1]),m=(Math.max(...xs)-Math.min(...xs))*.08,x=Math.max(0,Math.min(...xs)-m|0),y=Math.max(0,Math.min(...ys)-m|0),w=Math.min(me.hold.width-x,Math.max(...xs)-x+m|0),h=Math.min(me.hold.height-y,Math.max(...ys)-y+m|0),im=me.hold.getContext('2d').getImageData(x,y,w,h);return{im,quad:Engine.refine(im,Q.map(p=>[p[0]-x,p[1]-y]),.02),ok:true}}
+function cut(me,q,i){const z=me.hold.width/me.small.width,Q=q.map(p=>[p[0]*z,p[1]*z]),xs=Q.map(p=>p[0]),ys=Q.map(p=>p[1]),m=(Math.max(...xs)-Math.min(...xs))*.2,x=Math.max(0,Math.min(...xs)-m|0),y=Math.max(0,Math.min(...ys)-m|0),w=Math.min(me.hold.width-x,Math.max(...xs)-x+m|0),h=Math.min(me.hold.height-y,Math.max(...ys)-y+m|0),im=me.hold.getContext('2d').getImageData(x,y,w,h);return{im,quad:Engine.edge(im,Q.map(p=>[p[0]-x,p[1]-y]),i,1),ok:true}}
 function got(me,h,now){const l=me.rows.at(-1),cid=me.cid?.(h.i);if(!cid){if(!me.asked){me.asked=1;me.ready.then(()=>{me.cid=i=>Engine.card(i).cid})}return hint('Getting ready')}
-  if(l&&l.all.has(cid)&&!(now-l.at>1500&&me.blank>3)){l.at=now;me.blank=0;hint('');if(l.conf!=='high'&&!l.busy&&l.tries<3)number(l,cut(me,h.quad));return}
-  me.blank=0;hint('');addRow(me,cut(me,h.quad),Engine.prints(h.i),now)}
+  if(l&&l.all.has(cid)&&!(now-l.at>1500&&me.blank>3)){l.at=now;me.blank=0;hint('');if(l.conf!=='high'&&!l.busy&&l.tries<3)number(l,cut(me,h.quad,h.i));return}
+  me.blank=0;hint('');addRow(me,cut(me,h.quad,h.i),Engine.prints(h.i),now)}
 function addRow(me,raw,list,now=Date.now(),conf){const o=me.rows.at(-1),r={raw,list,all:new Set(list.map(c=>c.cid)),pick:0,c:list[0],v:list[0].variant,conf:conf||(list.length>1?'medium':'high'),on:true,at:now,tries:0,url:''};me.rows.push(r);navigator.vibrate?.(25);
   r.done=flat(raw,500).then(b=>{r.blob=b;r.url=URL.createObjectURL(b);if(CAM===me)tray()});tray();if(r.conf!=='high')number(r,raw);if(o)o.done.then(()=>{o.raw=null})}
 let reading=Promise.resolve();
