@@ -1,5 +1,5 @@
-/* On-device card engine: finds the card, reads it with a pre-trained text model (Tesseract), matches it to a
-   bundled card list, and measures condition. Nothing here calls Claude or leaves the device. */
+/* On-device card engine: finds the card, recognises it by its picture or, failing that, reads it with a pre-trained
+   text model (Tesseract), matches it to a bundled card list, and measures condition. Nothing here calls Claude or leaves the device. */
 const Engine=(()=>{
 const med=a=>{a=[...a].sort((x,y)=>x-y);return a[a.length>>1]};
 const pixels=(bmp,max)=>{const k=Math.min(1,max/Math.max(bmp.width,bmp.height)),c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);const g=c.getContext('2d',{willReadFrequently:true});g.imageSmoothingQuality='high';g.drawImage(bmp,0,0,c.width,c.height);return g.getImageData(0,0,c.width,c.height)};
@@ -54,17 +54,20 @@ function support(E,x0,y0,x1,y1){ // share of a segment that sits on an edge runn
   const L=Math.hypot(x1-x0,y1-y0),n=Math.max(8,L/2|0),nx=-(y1-y0)/L,ny=(x1-x0)/L,na=Math.atan2(ny,nx);let s=0,k=0;
   for(let i=0;i<n;i++){const f=(i+.5)/n,x=x0+(x1-x0)*f,y=y0+(y1-y0)*f;if(x<1||y<1||x>=E.W-1||y>=E.H-1)continue;k++;for(const o of[0,1,-1,2,-2]){const X=Math.round(x+nx*o),Y=Math.round(y+ny*o);if(X<0||Y<0||X>=E.W||Y>=E.H)continue;const j=Y*E.W+X;if(E.e[j]&&Math.abs(Math.cos(E.ang[j]-na))>.93){s++;break}}}
   return k>n*.6?s/k:0}
-function locate(im){
-  const E=edges(im),{W,H,e,ang}=E,D=Math.hypot(W,H),NR=Math.ceil(D/2)+2,acc=new Float32Array(NT*NR*2),cs=[],sn=[];for(let t=0;t<NT;t++){cs.push(Math.cos(t*TA));sn.push(Math.sin(t*TA))}
+function sides(E,cap){ // strong lines, then every set of four that is shaped like a card
+  const{W,H,e,ang}=E,D=Math.hypot(W,H),NR=Math.ceil(D/2)+2,acc=new Float32Array(NT*NR*2),cs=[],sn=[];for(let t=0;t<NT;t++){cs.push(Math.cos(t*TA));sn.push(Math.sin(t*TA))}
   const cx=W/2,cy=H/2;for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){const v=e[y*W+x];if(!v)continue;let a=ang[y*W+x]/TA;for(let o=-2;o<=2;o++){let t=Math.round(a)+o;t=((t%NT)+NT)%NT;const r=((x-cx)*cs[t]+(y-cy)*sn[t]+D/2)/2;acc[t*NR*2+(r|0)]+=v*(1-Math.abs(o)*.2)}}
   const P=[];for(let t=0;t<NT;t++)for(let r=0;r<NR;r++){const v=acc[t*NR*2+r];if(v>D*.045)P.push([v,t,r])}P.sort((a,b)=>b[0]-a[0]);
-  const L=[];for(const[v,t,r]of P){if(L.length>=70)break;let ok=1;for(const l of L){let dt=Math.abs(l.t-t),lr=l.r;if(dt>NT/2){dt=NT-dt;lr=D/2-l.r}if(dt<=2&&Math.abs(lr-r)<=2){ok=0;break}}if(ok)L.push({t,r,v,a:t*TA,p:r*2+1-D/2})}
+  const L=[];for(const[v,t,r]of P){if(L.length>=cap)break;let ok=1;for(const l of L){let dt=Math.abs(l.t-t),lr=l.r;if(dt>NT/2){dt=NT-dt;lr=D/2-l.r}if(dt<=2&&Math.abs(lr-r)<=2){ok=0;break}}if(ok)L.push({t,r,v,a:t*TA,p:r*2+1-D/2})}
   const X=(a,b)=>{const c1=cs[a.t],s1=sn[a.t],c2=cs[b.t],s2=sn[b.t],d=c1*s2-c2*s1;return[(a.p*s2-b.p*s1)/d+cx,(c1*b.p-c2*a.p)/d+cy]};
   const pairs=[];for(let i=0;i<L.length;i++)for(let j=i+1;j<L.length;j++){let d=Math.abs(L[i].t-L[j].t),pj=L[j].p;if(d>NT/2){d=NT-d;pj=-pj}if(d>11)continue;const sep=Math.abs(L[i].p-pj);if(sep<Math.min(W,H)*.16)continue;pairs.push([L[i],L[j],sep,(L[i].t+(L[j].t-L[i].t>NT/2?L[j].t-NT:L[i].t-L[j].t>NT/2?L[j].t+NT:L[j].t))/2])}
   const C=[],M=Math.max(W,H)*.04,dst=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
   for(let i=0;i<pairs.length;i++)for(let j=i+1;j<pairs.length;j++){const p=pairs[i],q=pairs[j];let d=Math.abs(p[3]-q[3])%NT;if(d>NT/2)d=NT-d;if(Math.abs(d-NT/2)>13)continue;const s=p[2]/q[2];if(!(s>.52&&s<.94||s>1.06&&s<1.92))continue;
     const Q=[X(p[0],q[0]),X(p[1],q[0]),X(p[1],q[1]),X(p[0],q[1])];if(Q.some(([x,y])=>x<-M||y<-M||x>W+M||y>H+M))continue;const a=(dst(Q[0],Q[1])+dst(Q[2],Q[3]))/2,b=(dst(Q[1],Q[2])+dst(Q[3],Q[0]))/2,r=Math.min(a,b)/Math.max(a,b);if(r<.55||r>.88)continue;
     C.push({Q,ar:a*b/(W*H),r,v:(p[0].v+p[1].v)/b+(q[0].v+q[1].v)/a})}
+  return{C,M,dst}}
+function locate(im){
+  const E=edges(im),{W,H}=E,{C,M}=sides(E,70);
   C.sort((a,b)=>b.v*Math.sqrt(b.ar+.05)-a.v*Math.sqrt(a.ar+.05));const T=C.slice(0,1500);
   const o=findCard(im);T.push({Q:o.quad.map(p=>[...p]),ar:.3,r:.716,old:o.ok});
   for(const c of T){const Q=c.Q,S=[],out=[];for(let k=0;k<4;k++){const a=Q[k],b=Q[(k+1)%4],f=(z)=>[a[0]+(b[0]-a[0])*z,a[1]+(b[1]-a[1])*z];S.push(support(E,...f(.06),...f(.94)));if(S[k]<.2){break}out.push(support(E,...f(-.16),...f(-.02)),support(E,...f(1.02),...f(1.16)))}
@@ -76,6 +79,10 @@ function locate(im){
   let win=null;for(const c of pool){const g=grow(E,im,c.Q);if(!win||g.s>win.s)win=g}best={...best,Q:win.Q,mn:win.mn,sup:win.sup,r:win.r,s:win.s};
   return{quad:upright(best.Q),ok:best.mn>.42&&best.sup>.6,score:best.s,sup:best.sup,asp:best.r};
 }
+/* the live finder: a handful of likely outlines, fast. Which one is really a card is settled by the fingerprint, not here */
+function outlines(im,want=6){const E=edges(im),{W,H}=E,{C}=sides(E,30);C.sort((a,b)=>b.v*Math.sqrt(b.ar+.05)-a.v*Math.sqrt(a.ar+.05));const T=C.slice(0,220),o=[];
+  for(const c of T){const Q=c.Q;let mn=1,av=0;c.s=0;for(let k=0;k<4;k++){const a=Q[k],b=Q[(k+1)%4],s=support(E,a[0]+(b[0]-a[0])*.07,a[1]+(b[1]-a[1])*.07,a[0]+(b[0]-a[0])*.93,a[1]+(b[1]-a[1])*.93);if(s<.2){mn=0;break}mn=Math.min(mn,s);av+=s/4}if(!mn)continue;const ar=quadArea(Q)/(W*H);if(ar<.03)continue;c.s=av+mn*.6-Math.abs(c.r-.716)*1.3+Math.min(.34,Math.sqrt(ar)*.42)}
+  T.sort((a,b)=>b.s-a.s);for(const c of T){if(o.length>=want||!(c.s>.55))break;const q=upright(c.Q),z=Math.sqrt(quadArea(q))*.035;if(o.every(p=>Math.max(...p.q.map((v,i)=>Math.hypot(v[0]-q[i][0],v[1]-q[i][1])))>z))o.push({q,s:c.s})}return o}
 const quadArea=Q=>{let a=0;for(let i=0;i<4;i++){const p=Q[i],q=Q[(i+1)%4];a+=p[0]*q[1]-q[0]*p[1]}return Math.abs(a)/2};
 const shift=(a,b)=>{const m=Q=>[0,1].map(k=>Q.reduce((s,p)=>s+p[k],0)/4),u=m(a),v=m(b);return Math.hypot(u[0]-v[0],u[1]-v[1])/Math.sqrt(quadArea(a))};
 function grow(E,im,Q0){
@@ -155,7 +162,9 @@ function split(bmp,grid){ // boxes of single cards inside one photo: [x, y, w, h
   const im=pixels(bmp,1000),k=W/im.width,A=im.width*im.height,L=blobs(im).box.slice(1).filter(b=>b[4]>A*.008),m=Math.max(0,...L.map(b=>b[4])),C=L.filter(b=>{const w=b[2]-b[0],h=b[3]-b[1];return b[4]>m*.3&&w/h>.5&&w/h<1.05&&b[4]/(w*h)>.5});
   const h=C.length?med(C.map(b=>b[3]-b[1])):1;return C.sort((a,b)=>Math.round((a[1]-b[1])/(h*.6))||a[0]-b[0]).slice(0,24).map(b=>{const p=(b[2]-b[0])*.09,x=Math.max(0,b[0]-p),y=Math.max(0,b[1]-p);return[x*k,y*k,(Math.min(im.width,b[2]+p)-x)*k,(Math.min(im.height,b[3]+p)-y)*k].map(Math.round)})}
 function find(bmp,size=2600){const im=pixels(bmp,size),sm=pixels(bmp,700),k=im.width/sm.width,f=locate(sm);let quad=f.quad.map(p=>p.map(v=>v*k));if(f.ok)quad=refine(im,quad);return{im,quad,ok:f.ok,score:f.score}}
-async function scan(bmp,on){ // best outline first; then upside down; then the whole photo
+async function scan(bmp,on,get){ // by its picture; if that is unsure, by its text: best outline first; then upside down; then the whole photo
+  try{const r=await quick(bmp);if(r){const L=prints(r.i);let conf='high';if(L.length>1){let t=null;try{await load(get);t=await tell(r.im,r.quad,L)}catch{}if(t)L.sort((a,b)=>(b.cid===t.cid)-(a.cid===t.cid));else conf='medium'}return{im:r.im,quad:r.quad,ok:true,seen:true,m:{list:L,confidence:conf}}}}catch(e){console.warn(e)}
+  await load(get);
   const f=find(bmp),{im}=f,W=im.width,H=im.height,shape=Math.abs(W/H-.716)<.06,flip=q=>[q[2],q[3],q[0],q[1]];let best=null;
   const go=async(quad,ok,deep)=>{const t=await read(im,quad,deep),m=match(t),r={im,quad,ok,m,top:(m.list[0]?.score||0)+(m.confidence==='high'?3:0)};if(!best||r.top>best.top)best=r;return m.confidence==='high'};
   if(await go(f.quad,f.ok))return best;on?.();
@@ -180,6 +189,40 @@ function look(im){ // im is the flat card at LW x LH. Edges by direction in 8x11
   const B=CX*CY*8,C=[0,0];for(let cy=0;cy<CY;cy++)for(let cx=0;cx<CX;cx++){let r=0,G=0,b=0;for(let y=0;y<8;y++)for(let x=0;x<8;x++){const i=((cy*8+y)*LW+cx*8+x)*4;r+=d[i];G+=d[i+1];b+=d[i+2]}const s=r+G+b+1500,j=B+(cy*CX+cx)*2;o[j]=(r-G)/s;o[j+1]=(b-(r+G)/2)/s;C[0]+=o[j];C[1]+=o[j+1]}
   for(let c=0;c<CX*CY;c++){o[B+c*2]=(o[B+c*2]-C[0]/(CX*CY))*3;o[B+c*2+1]=(o[B+c*2+1]-C[1]/(CX*CY))*3}
   return o}
+
+/* the fingerprint list: looks.bin holds every card at 96 bytes. see tools/looks */
+let LB=null;
+function looks(){return looks.p??=fetch('looks.bin').then(r=>{if(!r.ok)throw Error('looks');return r.arrayBuffer()}).then(openLooks).catch(e=>{looks.p=null;throw e})}
+function openLooks(b){const[n,D]=new Uint32Array(b,4,2),F=CX*CY*10;let p=12;const ids=new Uint16Array(b,p,n);p+=(n+n%2)*2;const mu=new Float32Array(b,p,F);p+=F*4;const sc=new Float32Array(b,p,D);p+=D*4;const M=new Int8Array(b,p,F*D);p+=F*D;const K=new Int8Array(b,p,n*D);return LB={n,D,ids,mu,sc,M,K}}
+function print(f){const{D,mu,sc,M}=LB,y=new Float32Array(D);for(let i=0;i<f.length;i++){const v=f[i]-mu[i];if(v)for(let j=0,k=i*D;j<D;j++)y[j]+=v*M[k+j]}let s=0;for(let j=0;j<D;j++){y[j]*=sc[j];s+=y[j]*y[j]}s=1/Math.sqrt(s||1);for(let j=0;j<D;j++)y[j]*=s;return y}
+const dot=(y,a)=>{const{D,K}=LB;let s=0;for(let j=0,k=a*D;j<D;j++)s+=y[j]*K[k+j];return s/254},kin=(a,b)=>{const{D,K}=LB;let s=0;for(let j=0;j<D;j++)s+=K[a*D+j]*K[b*D+j];return s/64516};
+function nearest(y){const{n,D,K}=LB,top=[];let lo=-1;for(let a=0,k=0;a<n;a++){let s=0;for(let j=0;j<D;j+=4,k+=4)s+=y[j]*K[k]+y[j+1]*K[k+1]+y[j+2]*K[k+2]+y[j+3]*K[k+3];
+    if(s>lo){let i=top.length;while(i&&top[i-1].s<s)i--;top.splice(i,0,{a,s});if(top.length>12)top.pop();if(top.length===12)lo=top[11].s}}for(const t of top)t.s/=254;return top}
+const rich=im=>{const d=im.data;let n=0;for(let cy=0;cy<CY;cy++)for(let cx=0;cx<CX;cx++){let s=0,q=0;for(let y=0;y<8;y++)for(let x=0;x<8;x++){const i=((cy*8+y)*LW+cx*8+x)*4,v=d[i]*.3+d[i+1]*.55+d[i+2]*.15;s+=v;q+=v*v}if(q/64-(s/64)**2>49)n++}return n/(CX*CY)}; // share of the card with something printed on it: a plain box is not a card
+/* half-size copies, so a big card is averaged down instead of skipped over */
+function levels(im){const o=[im];while(Math.min(o.at(-1).width,o.at(-1).height)>150){const a=o.at(-1),w=a.width>>1,h=a.height>>1,d=new Uint8ClampedArray(w*h*4),s=a.data,W=a.width*4;for(let y=0,k=0;y<h;y++)for(let x=0;x<w;x++,k+=4){const i=y*2*W+x*8;for(let c=0;c<3;c++)d[k+c]=(s[i+c]+s[i+4+c]+s[i+W+c]+s[i+W+4+c]+2)>>2;d[k+3]=255}o.push({width:w,height:h,data:d})}return o}
+function small(P,q){const w=Math.sqrt(quadArea(q)/1.4),l=Math.min(P.length-1,Math.max(0,Math.floor(Math.log2(w/70)))),k=1/2**l;return warp(P[l],q.map(p=>[p[0]*k,p[1]*k]),LW,LH)}
+const peek=(P,q)=>print(look(small(P,q)));
+/* which card is this? qs are outlines in im. Answers with the best match, its lead over the next different picture, and printings that look the same */
+function recognize(im,qs){if(!LB)return null;const P=levels(im);let best=null;
+  const go=q=>{const N=nearest(peek(P,q)),t=N[0];if(!best||t.s>best.s)best={q,s:t.s,N};return t.s};
+  for(const q of qs)if(go(q)>.72)break;if(!best||best.s<.6)for(const q of qs.slice(0,3))if(go([q[2],q[3],q[0],q[1]])>.72)break;if(!best)return null;
+  if(best.s>.3&&best.s<.8){const a=best.N[0].a;let q=best.q,s=best.s;const r=Math.sqrt(quadArea(q)/1.4);for(const d of[.02,.01])for(let i=0;i<4;i++)for(const[x,y]of[[1,0],[-1,0],[0,1],[0,-1]]){const z=q.map((p,j)=>j===i?[p[0]+x*d*r,p[1]+y*d*r]:p),v=dot(peek(P,z),a);if(v>s+.002){s=v;q=z}}if(q!==best.q){const N=nearest(peek(P,q));if(N[0].s>best.s)best={q,s:N[0].s,N}}}
+  const t=best.N[0],next=best.N.find(o=>o!==t&&kin(o.a,t.a)<=.8);return{quad:best.q,i:LB.ids[t.a],score:t.s,lead:next?t.s-next.s:.5,rich:rich(small(P,best.q))}}
+const sure=r=>!!r&&r.score>.74&&r.lead>.1&&r.rich>.6,likely=r=>!!r&&r.score>.64&&r.lead>.08&&r.rich>.6;
+/* every printing with this picture, closest first. Also the ones that share name, attacks and artist, since a few pictures in the public list are wrong */
+function prints(i){const c=DB.cards[i],a=LB.ids.indexOf(i),o=[[i,1]];for(let b=0;b<LB.n;b++){const k=LB.ids[b];if(k===i)continue;const x=DB.cards[k],v=kin(a,b);if(v>.8||x[0]===c[0]&&x[6]===c[6]&&(v>.5||c[5]&&x[4]===c[4]&&x[5]===c[5]))o.push([k,v])}return o.sort((x,y)=>y[1]-x[1]).slice(0,24).map(x=>({...card(x[0]),score:9}))}
+/* the number in the corner says which printing it is */
+async function tell(im,q,list){const num=s=>s.replace(/^([A-Z]*)0+(?=\d)/,'$1'),of=c=>c.number.split('/').map(num).join('/'),near1=(a,b)=>a.length===b.length&&[...a].filter((v,i)=>v!==b[i]).length===1;
+  const eye=async(r,W,f,psm)=>{await worker.setParameters({tessedit_pageseg_mode:psm});const H=Math.round(W*(r[3]-r[1])/(r[2]-r[0])*1.397);return(await worker.recognize(canvas(f(warp(im,q,W,H,r))))).data.text};
+  const lv=R=>x=>level(x,R);for(const p of[[[.02,.915,.98,.985],1500,ink,'6'],[[.62,.925,.98,.985],900,lv(26),'6'],[[.02,.925,.42,.99],1000,lv(26),'6'],[[.62,.93,.98,.98],1200,ink,'7']]){
+    const t=(await eye(...p)).replace(/[oO](?=[\d/])|(?<=[\d/])[oO]/g,'0').replace(/[lI|](?=\d)|(?<=\d)[lI|](?=[\d/])/g,'1'),P=[...t.matchAll(/([A-Z]{0,4}\d{1,3})\s?[\/\\]\s?([A-Z]{0,3}\d{2,3})/g)].map(m=>[num(m[1]),num(m[2])]);
+    let h=list.filter(c=>P.some(p=>p.join('/')===of(c)));if(!h.length)h=list.filter(c=>P.some(([a,b])=>{const[x,y]=of(c).split('/');return y&&(a===x&&near1(b,y)||b===y&&a.length>1&&near1(a,x))}));
+    if(h.length===1)return h[0]}return null}
+/* a still photo: fingerprint first, reading only when that is unsure */
+async function quick(bmp){await Promise.all([cards(),looks()]);const im=pixels(bmp,720),sm=levels(im),lv=sm.find(l=>Math.max(l.width,l.height)<=400)||sm.at(-1),k=im.width/lv.width,W=im.width,H=im.height,qs=outlines(lv,8).map(o=>o.q.map(p=>[p[0]*k,p[1]*k]));if(Math.abs(W/H-.716)<.08)qs.push([[0,0],[W,0],[W,H],[0,H]]);
+  let r=recognize(im,qs);if(!likely(r)){const f=locate(pixels(bmp,700)),z=W/Math.min(W,Math.round(700*W/Math.max(W,H)));if(f.ok)r=recognize(im,[f.quad.map(p=>[p[0]*z,p[1]*z])])}if(!likely(r))return null;
+  const big=pixels(bmp,2600),z=big.width/W;return{im:big,quad:refine(big,r.quad.map(p=>[p[0]*z,p[1]*z]),.02),ok:true,i:r.i}}
 
 /* ---- condition, measured from pixels ---- */
 function measure(im,q){
@@ -217,5 +260,5 @@ function grade(f,b,surface){
 }
 function alike(im,q,ref){ // how closely a photo matches a card picture, 0 to 1: colours compared cell by cell, lighting evened out
   const X=18,Y=25,a=warp(im,q,X*6,Y*6),w=ref.width,h=ref.height,b=warp(ref,[[0,0],[w,0],[w,h],[0,h]],X*6,Y*6),cells=m=>{const o=[];for(let c=0;c<3;c++){const v=[];for(let y=1;y<Y-1;y++)for(let x=1;x<X-1;x++){let s=0;for(let j=0;j<6;j++)for(let i=0;i<6;i++)s+=m.data[((y*6+j)*X*6+x*6+i)*4+c];v.push(s/36)}const n=v.length,u=v.reduce((p,z)=>p+z,0)/n,d=Math.sqrt(v.reduce((p,z)=>p+(z-u)**2,0)/n)||1;o.push(...v.map(z=>(z-u)/d))}return o},A=cells(a),B=cells(b);return Math.max(0,A.reduce((s,v,i)=>s+v*B[i],0)/A.length)}
-return{look,alike,pixels,findCard,locate,refine,find,split,scan,warp,canvas,load,cards,read,match,search,measure,grade};
+return{look,looks,openLooks,levels,outlines,recognize,sure,likely,prints,tell,card,alike,pixels,findCard,locate,refine,find,split,scan,warp,canvas,load,cards,read,match,search,measure,grade};
 })();

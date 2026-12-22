@@ -1,7 +1,5 @@
 name: Build picture fingerprints
 on:
-  push:
-    branches: [looks-build]
   workflow_dispatch:
 permissions:
   contents: write

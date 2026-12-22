@@ -55,30 +55,63 @@ const flatURL=async s=>URL.createObjectURL(await flat(s,500));
 let onpick=null;function pick(cam,fn){onpick=fn;const f=$(cam?'cam':'lib');f.value='';f.click()}
 $('cam').onchange=$('lib').onchange=e=>{const f=e.target.files[0];if(f&&onpick)onpick(f)};
 
-/* live camera: a card-shaped frame to line up with, and it takes the picture by itself once the card sits in it and holds still */
+/* live camera. Scanning: every frame goes to a worker that knows each card by its picture, and cards pile up in a tray until Done.
+   Grading: a card-shaped frame to line up with, and it takes the picture by itself once the card holds still in it. */
 let CAM=null;
-function frameIn(W,H){const b=$('live').getBoundingClientRect(),k=Math.max(b.width/W,b.height/H)||1,vw=b.width/k,vh=b.height/k,w=Math.min(vw*.68,vh*.58*.716),h=w/.716,x=(W-w)/2,y=(H-h)/2-vh*.03;return{x,y,w,h}} // in picture pixels, whatever part of the picture the screen shows
+function frameIn(W,H){const b=$('live').getBoundingClientRect(),k=Math.max(b.width/W,b.height/H)||1,vw=b.width/k,vh=b.height/k,w=Math.min(vw*(CAM?.scan?.56:.68),vh*.58*.716),h=w/.716,x=(W-w)/2,y=(H-h)/2-vh*.03;return{x,y,w,h}} // in picture pixels, whatever part of the picture the screen shows
 function lineUp(q,F){ // what to do next, or '' when the card is lined up; q runs clockwise from the top left
   const d=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),T=d(q[0],q[1]),R=d(q[1],q[2]),B=d(q[2],q[3]),L=d(q[3],q[0]),w=(T+B)/2,h=(L+R)/2,size=Math.sqrt(w*h/(F.w*F.h)),mx=(q[0][0]+q[1][0]+q[2][0]+q[3][0])/4-F.x-F.w/2,my=(q[0][1]+q[1][1]+q[2][1]+q[3][1])/4-F.y-F.h/2;
   if(size<.74)return'Move closer';if(size>1.15)return'Move back';
   const top=Math.atan2(q[1][1]+q[2][1]-q[0][1]-q[3][1],q[1][0]+q[2][0]-q[0][0]-q[3][0]);if(Math.abs(top)>.13)return'Straighten the card';
   if(Math.max(T/B,B/T,L/R,R/L)>1.075||w/h<.66||w/h>.775)return'Hold the phone flat';
   return Math.abs(mx)>F.w*.13||Math.abs(my)>F.h*.11?'Center the card':''}
-async function camera(fn){if(!navigator.mediaDevices?.getUserMedia||!HOME)return pick(1,fn);let st;try{st=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:2560},height:{ideal:1440}}})}catch{return pick(1,fn)}
-  const v=$('vid');$('vhint').textContent='';$('vsvg').innerHTML='';v.srcObject=st;CAM={st,fn,last:null,still:0,busy:false};$('live').showModal();await v.play().catch(()=>{});tickCam()}
-function stopCam(){CAM?.st.getTracks().forEach(t=>t.stop());CAM=null;$('vid').srcObject=null;if($('live').open)$('live').close()}
-function shoot(){const v=$('vid'),c=document.createElement('canvas');let x=0,y=0,w=v.videoWidth,h=v.videoHeight;if(!w)return;
-  if(CAM.ok){const F=frameIn(w,h),m=F.w*.3;x=Math.max(0,F.x-m|0);y=Math.max(0,F.y-m|0);w=Math.min(w-x,F.w+m*2|0);h=Math.min(h-y,F.h+m*2|0)} // lined up: keep just the card and a margin, so more of the detail goes to the card
-  c.width=w;c.height=h;c.getContext('2d').drawImage(v,x,y,w,h,0,0,w,h);const f=CAM.fn;stopCam();f(c)}
+/* the lens: phones have several, and the wrong one cannot focus on a card */
+let LENS=null;
+async function openLens(){const md=navigator.mediaDevices,size={width:{ideal:2560},height:{ideal:1440}},ask=v=>md.getUserMedia({audio:false,video:{...size,...v}}),back={facingMode:{ideal:'environment'}};let st=null,was=null;try{was=localStorage.getItem('pcp-lens')}catch{}
+  if(was)try{st=await ask({deviceId:{exact:was}})}catch{}
+  if(!st){st=await ask(back);try{const L=(await md.enumerateDevices()).filter(d=>d.kind==='videoinput'),b=L.find(d=>/^back (triple|dual wide) camera$/i.test(d.label))||L.find(d=>/camera2? 0, facing back/i.test(d.label)),now=st.getVideoTracks()[0].getSettings().deviceId; // iPhone: the one that switches to close-up by itself. Android: the main one
+    if(b&&b.deviceId&&b.deviceId!==now){st.getTracks().forEach(t=>t.stop());try{st=await ask({deviceId:{exact:b.deviceId}})}catch{st=await ask(back)}}const id=st.getVideoTracks()[0].getSettings().deviceId;if(b&&id===b.deviceId)localStorage.setItem('pcp-lens',id)}catch{if(!st.active)st=await ask(back)}}
+  const t=st.getVideoTracks()[0],can=t.getCapabilities?.()||{},z=can.zoom;LENS={t,can,set:{},at:0};if(can.focusMode?.includes?.('continuous'))LENS.set.focusMode='continuous';if(z&&z.max>=2)LENS.set.zoom=z.min<1?1:Math.min(z.max,z.min*1.5);await lens();return st} // a little zoom lets you hold the phone further away, where it can focus
+const lens=(o={})=>LENS?LENS.t.applyConstraints({advanced:Object.entries({...LENS.set,...o}).map(([k,v])=>({[k]:v}))}).catch(()=>{}):null;
+async function refocus(x=.5,y=.5){const l=LENS;if(!l||Date.now()-l.at<1200)return;l.at=Date.now();if(l.can.focusMode?.includes?.('single-shot')){await lens({pointsOfInterest:[{x,y}],focusMode:'single-shot'});setTimeout(()=>LENS===l&&lens(),1100)}else if(l.set.zoom){await lens({zoom:l.set.zoom*1.08});setTimeout(()=>LENS===l&&lens(),180)}}
+
+let EYES=null;const eyes=()=>{if(!EYES){EYES=new Worker('scan-worker.js');EYES.onmessage=e=>sawFrame(e.data);EYES.onerror=()=>{EYES=null}}return EYES};
+async function camera(fn,scanning){if(!navigator.mediaDevices?.getUserMedia||!HOME)return pick(1,fn);const me=CAM={fn,scan:!!scanning,rows:[],id:0,hold:document.createElement('canvas'),small:document.createElement('canvas'),last:null,still:0,prev:null,run:0,since:Date.now(),blank:0};
+  const v=$('vid');$('vhint').textContent='';$('vsvg').innerHTML='';tray();$('live').showModal();let st;try{st=await openLens()}catch{if(CAM===me)stopCam();return pick(1,fn)}if(CAM!==me)return st.getTracks().forEach(t=>t.stop());
+  me.st=st;v.srcObject=st;$('torch').hidden=!LENS.can.torch;try{eyes()}catch{}if(scanning)me.ready=Promise.all([Engine.cards(),Engine.looks(),catalog()]).catch(()=>{});await v.play().catch(()=>{});nextFrame(me)}
+function stopCam(){CAM?.st?.getTracks().forEach(t=>t.stop());CAM=LENS=null;$('vid').srcObject=null;if($('live').open)$('live').close()}
+function nextFrame(me){if(CAM!==me)return;const v=$('vid'),W=v.videoWidth,H=v.videoHeight;if(!W||!EYES||me.pause)return setTimeout(nextFrame,60,me);
+  const h=me.hold,c=me.small,k=720/Math.max(W,H);if(h.width!==W||h.height!==H){h.width=W;h.height=H;c.width=Math.round(W*k);c.height=Math.round(H*k)}h.getContext('2d').drawImage(v,0,0);const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(h,0,0,c.width,c.height);
+  const im=g.getImageData(0,0,c.width,c.height),F=frameIn(c.width,c.height);me.sent=Date.now();EYES.postMessage({id:++me.id,mode:me.scan?'scan':'side',im:{width:im.width,height:im.height,data:im.data},frame:[[F.x,F.y],[F.x+F.w,F.y],[F.x+F.w,F.y+F.h],[F.x,F.y+F.h]]},[im.data.buffer]);
+  clearTimeout(me.dog);me.dog=setTimeout(()=>{if(CAM===me&&me.id&&Date.now()-me.sent>4000)nextFrame(me)},4200)}
+const hint=t=>{if($('vhint').textContent!==t)$('vhint').textContent=t};
+function sawFrame(r){const me=CAM;if(!me||r.id!==me.id)return;const W=me.small.width,H=me.small.height,F=frameIn(W,H),q=r.quad;
+  if(!me.scan){const say=q?lineUp(q,F):'Fit the card in the frame';let d=1;if(q&&me.last)d=Math.max(...q.map((p,i)=>Math.hypot(p[0]-me.last[i][0],p[1]-me.last[i][1])))/W;me.ok=!say;me.still=me.ok&&d<.018?me.still+1:0;me.last=q;drawCam(W,H,q,me.ok,me.still>0);const t=say||'Hold still';if(!say||t===me.next||!$('vhint').textContent)hint(t);me.next=t;if(me.still>=3)return shoot();return requestAnimationFrame(()=>nextFrame(me))}
+  const now=Date.now(),h=r.hit;drawCam(W,H,q,!!h,!!h);
+  if(h){me.since=now;me.run=h.i===me.prev?me.run+1:1;me.prev=h.i;if(h.sure||me.run>1)got(me,h,now)}else{me.run=0;me.prev=null;me.blank++;
+    const wide=q?Math.sqrt(Math.abs(q.reduce((a,p,i)=>a+p[0]*q[(i+1)%4][1]-q[(i+1)%4][0]*p[1],0))/2/1.4)/(F.w/.56):0,t=now-me.since;
+    if(!r.ready)hint('Getting ready');else if(!q)t>900&&hint(me.rows.length?'Next card':'Fit the card in the frame');else if(wide>.9)hint('Move back');else if(t>4500)hint('Tap the button to read it');else if(t>1200){hint('Hold still');refocus((q[0][0]+q[2][0])/2/W,(q[0][1]+q[2][1])/2/H)}if(!q&&t>4500)me.since=now-1000}
+  requestAnimationFrame(()=>nextFrame(me))}
+/* a card was recognised in the frame we are holding */
+function cut(me,q){const z=me.hold.width/me.small.width,Q=q.map(p=>[p[0]*z,p[1]*z]),xs=Q.map(p=>p[0]),ys=Q.map(p=>p[1]),m=(Math.max(...xs)-Math.min(...xs))*.08,x=Math.max(0,Math.min(...xs)-m|0),y=Math.max(0,Math.min(...ys)-m|0),w=Math.min(me.hold.width-x,Math.max(...xs)-x+m|0),h=Math.min(me.hold.height-y,Math.max(...ys)-y+m|0),im=me.hold.getContext('2d').getImageData(x,y,w,h);return{im,quad:Engine.refine(im,Q.map(p=>[p[0]-x,p[1]-y]),.02),ok:true}}
+function got(me,h,now){const l=me.rows.at(-1),cid=me.cid?.(h.i);if(!cid){if(!me.asked){me.asked=1;me.ready.then(()=>{me.cid=i=>Engine.card(i).cid})}return hint('Getting ready')}
+  if(l&&l.all.has(cid)&&!(now-l.at>1500&&me.blank>3)){l.at=now;me.blank=0;hint('');if(l.conf!=='high'&&!l.busy&&l.tries<3)number(l,cut(me,h.quad));return}
+  me.blank=0;hint('');addRow(me,cut(me,h.quad),Engine.prints(h.i),now)}
+function addRow(me,raw,list,now=Date.now(),conf){const o=me.rows.at(-1),r={raw,list,all:new Set(list.map(c=>c.cid)),pick:0,c:list[0],v:list[0].variant,conf:conf||(list.length>1?'medium':'high'),on:true,at:now,tries:0,url:''};me.rows.push(r);navigator.vibrate?.(25);
+  r.done=flat(raw,500).then(b=>{r.blob=b;r.url=URL.createObjectURL(b);if(CAM===me)tray()});tray();if(r.conf!=='high')number(r,raw);if(o)o.done.then(()=>{o.raw=null})}
+let reading=Promise.resolve();
+function number(r,raw){r.busy=true;r.tries++;reading=reading.then(async()=>{try{await Engine.load();const t=await Engine.tell(raw.im,raw.quad,r.list);if(t&&!r.touched){r.list=[t,...r.list.filter(c=>c.cid!==t.cid)];r.pick=0;r.c=t;r.v=t.variant;r.conf='high';if(CAM?.rows.at(-1)===r)tray();else if(D.row===r&&D.step==='done')setD({alts:r.list,conf:'high',...(r.list.some(c=>c.cid===D.info.cid)&&D.info.cid!==t.cid?{info:fresh(t)}:{})});else if(D.step==='sweep'&&SW?.rows.includes(r))scan()}}catch{}r.busy=false})}
+function tray(){const R=CAM?.rows||[],r=R.at(-1);$('cdone').hidden=!R.length;$('cdone').textContent=`Done ${R.length}`;$('tray').hidden=!r;if(!r)return;const p=liveOf(r.c.cid,r.v);$('tray').innerHTML=`${r.url?`<img src="${r.url}" alt="">`:'<i></i>'}<div><b>${esc(r.c.name)}</b><small>${esc(r.c.set)} ${esc(r.c.number)}</small></div><span class="num">${p?usd(p):''}</span><button id="tundo" aria-label="Remove">×</button>`;$('tundo').onclick=()=>{const l=CAM.rows.pop();CAM.prev=null;if(l)CAM.pause=true;setTimeout(()=>{if(CAM)CAM.pause=false},1500);tray()}}
+function finish(){const R=CAM?.rows||[];stopCam();if(!R.length)return;const r=R[0];ac?.abort();ac=null;if(R.length===1&&r.raw)D={step:'done',raw:r.raw,url:r.url,alts:r.list,conf:r.conf,info:fresh(r.c),row:r},r.done.then(()=>{if(D.row===r&&!D.url)setD({url:r.url})});else{SW={busy:false,rows:R,url:''};D={step:'sweep'};R.forEach(x=>x.done.then(()=>{if(D.step==='sweep')scan()}))}scan()}
+async function shoot(){const v=$('vid'),c=document.createElement('canvas'),me=CAM;let x=0,y=0,w=v.videoWidth,h=v.videoHeight;if(!w)return;
+  if(me.ok){const F=frameIn(w,h),m=F.w*.3;x=Math.max(0,F.x-m|0);y=Math.max(0,F.y-m|0);w=Math.min(w-x,F.w+m*2|0);h=Math.min(h-y,F.h+m*2|0)} // lined up: keep just the card and a margin, so more of the detail goes to the card
+  c.width=w;c.height=h;c.getContext('2d').drawImage(v,x,y,w,h,0,0,w,h);if(!me.rows.length){const f=me.fn;stopCam();return f(c)}
+  me.pause=true;hint('Reading');try{const r=await Engine.scan(c);await me.ready;if(CAM===me){if(r.m.list.length&&r.m.list[0].score>=3.5)addRow(me,{im:r.im,quad:r.quad,ok:r.ok},r.m.list,Date.now(),r.m.confidence);else hint("Couldn't read that card")}}catch{if(CAM===me)hint("Couldn't read that card")}me.pause=false;me.since=Date.now()}
 function drawCam(W,H,q,ok,lock){const F=frameIn(W,H),r=F.w*.045,a=F.w*.13,X=F.x+F.w,Y=F.y+F.h,s=$('vsvg');s.setAttribute('viewBox',`0 0 ${W} ${H}`);
   const box=`M${F.x+r} ${F.y}H${X-r}a${r} ${r} 0 0 1 ${r} ${r}V${Y-r}a${r} ${r} 0 0 1 ${-r} ${r}H${F.x+r}a${r} ${r} 0 0 1 ${-r} ${-r}V${F.y+r}a${r} ${r} 0 0 1 ${r} ${-r}z`;
   const brk=`M${F.x} ${F.y+a}V${F.y+r}a${r} ${r} 0 0 1 ${r} ${-r}H${F.x+a}M${X-a} ${F.y}H${X-r}a${r} ${r} 0 0 1 ${r} ${r}V${F.y+a}M${X} ${Y-a}V${Y-r}a${r} ${r} 0 0 1 ${-r} ${r}H${X-a}M${F.x+a} ${Y}H${F.x+r}a${r} ${r} 0 0 1 ${-r} ${-r}V${Y-a}`;
-  s.innerHTML=`<path class="shade" d="M0 0H${W}V${H}H0z${box}"/>${q&&!ok?`<polygon points="${q.map(p=>p.join()).join(' ')}" style="stroke-width:${F.w*.008}"/>`:''}<path class="brk${ok?' lock':''}" d="${brk}" stroke-width="${F.w*(lock?.03:.02)}"/>`}
-function tickCam(){if(!CAM)return;const v=$('vid'),me=CAM;if(v.videoWidth){const c=document.createElement('canvas'),k=420/Math.max(v.videoWidth,v.videoHeight);c.width=v.videoWidth*k|0;c.height=v.videoHeight*k|0;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(v,0,0,c.width,c.height);const f=Engine.locate(g.getImageData(0,0,c.width,c.height)),q=f.ok?f.quad:null,say=q?lineUp(q,frameIn(c.width,c.height)):'Fit the card in the frame';
-    let d=1;if(q&&me.last)d=Math.max(...q.map((p,i)=>Math.hypot(p[0]-me.last[i][0],p[1]-me.last[i][1])))/c.width;me.ok=!say;me.still=me.ok&&d<.018?me.still+1:0;me.last=q;drawCam(c.width,c.height,q,me.ok,me.still>0);
-    const t=say||'Hold still';if(!say||t===me.next||!$('vhint').textContent){if($('vhint').textContent!==t)$('vhint').textContent=t}me.next=t;if(me.still>=3)return shoot()}
-  setTimeout(tickCam,90)}
-$('snap').onclick=()=>CAM&&shoot();$('camx').onclick=stopCam;$('live').addEventListener('close',()=>CAM&&stopCam());
+  s.innerHTML=`${CAM?.scan?'':`<path class="shade" d="M0 0H${W}V${H}H0z${box}"/>`}${q&&(CAM?.scan||!ok)?`<polygon points="${q.map(p=>p.join()).join(' ')}" class="${ok?'lock':''}" style="stroke-width:${F.w*.012}"/>`:''}<path class="brk${ok?' lock':''}" d="${brk}" stroke-width="${F.w*(lock?.03:.02)}"/>`}
+$('snap').onclick=()=>CAM&&!CAM.pause&&shoot();$('camx').onclick=()=>CAM?.rows.length?finish():stopCam();$('cdone').onclick=finish;$('torch').onclick=()=>{if(!LENS)return;LENS.set.torch=!LENS.set.torch;$('torch').setAttribute('aria-pressed',LENS.set.torch);lens()};$('vsvg').onclick=e=>{const b=$('live').getBoundingClientRect();if(LENS)LENS.at=0;refocus(e.clientX/b.width,e.clientY/b.height)};$('live').addEventListener('cancel',e=>{if(CAM?.rows.length){e.preventDefault();finish()}});$('live').addEventListener('close',()=>CAM&&stopCam());
 
 /* corner adjuster */
 let A=null;
@@ -113,18 +146,17 @@ function scan(){
     ${d.conf!=='high'&&d.alts?.length>1?`<div class="pick">${d.alts.slice(0,5).map((a,i)=>row(a,i,a.cid===c.cid)).join('')}</div>`:''}
     <div class="ics"><button data-a="grade">${IC.grade}${d.grade?d.grade.overall:'Grade'}</button><button data-a="${d.conf==='high'&&d.alts?.length>1?'alts':'find'}">${IC.find}Wrong card</button><button data-a="cam">${IC.photo}Rescan</button></div>`}
 }
-const warm=()=>{Engine.load().catch(()=>{})},fresh=i=>({...i,cond:'Near mint',score:undefined});
+const warm=()=>{Engine.cards().catch(()=>{});if(HOME)try{eyes()}catch{}},fresh=i=>({...i,cond:'Near mint',score:undefined});
 async function imgData(u){const b=await createImageBitmap(await(await fetch(u)).blob());return Engine.pixels(b,400)}
 async function settle(raw,m){ // close call between printings: compare the photo with each printing's picture
   if(!HOME||m.confidence==='high'||m.list.length<2)return m;const L=await Promise.all(m.list.slice(0,8).map(async c=>{try{return{...c,look:Engine.alike(raw.im,raw.quad,await imgData(picURL(c.cid)))}}catch{return{...c,look:0}}}));if(!L.some(c=>c.look))return m;
   const s=c=>c.score+c.look*6;L.sort((a,b)=>s(b)-s(a));return{list:L,confidence:L[0].look>.72&&L[0].look-Math.max(...L.slice(1).map(c=>c.look))>.1?'high':m.confidence}}
 async function doScan(file,o={}){
-  ac?.abort();ac=new AbortController();const me=ac;D={step:'busy',msg:'Getting ready',prog:0,grade:o.grade};scan();
+  ac?.abort();ac=new AbortController();const me=ac;D={step:'busy',msg:'Looking',prog:null,grade:o.grade};scan();
   try{const bmp=o.raw?null:await open(file);if(ac!==me)return;setD({url:o.raw?await flatURL(o.raw):URL.createObjectURL(file instanceof HTMLCanvasElement?await jpg(file,.8):file)});
-    const tick=setInterval(()=>{if(ac===me&&$('pg'))$('pg').style.width=prog*100+'%'},150);try{await Engine.load(v=>prog=v)}catch{throw fail('The scanner could not download. Check your connection.')}finally{clearInterval(tick)}
-    if(ac!==me)return;setD({msg:'Reading',prog:null});await new Promise(r=>setTimeout(r,30));
-    const r=o.raw?{im:o.raw.im,quad:o.raw.quad,ok:true,m:Engine.match(await Engine.read(o.raw.im,o.raw.quad,true))}:await Engine.scan(bmp,()=>ac===me&&setD({msg:'Looking closer'}));if(ac!==me)return;
-    const raw={im:r.im,quad:r.quad,ok:r.ok},url=await flatURL(raw);await catalog();const m=await settle(raw,r.m),l=m.list;if(ac!==me)return;
+    await new Promise(r=>setTimeout(r,30));const get=v=>{prog=v;if(ac===me&&D.prog==null&&v<1)setD({msg:'Getting ready',prog:v});if(ac===me&&$('pg'))$('pg').style.width=v*100+'%'};
+    let r;try{if(o.raw){await Engine.load(get);r={im:o.raw.im,quad:o.raw.quad,ok:true,m:Engine.match(await Engine.read(o.raw.im,o.raw.quad,true))}}else r=await Engine.scan(bmp,()=>ac===me&&setD({msg:'Looking closer',prog:null}),get)}catch(e){console.warn(e);throw fail('The scanner could not start. Check your connection.')}if(ac!==me)return;
+    const raw={im:r.im,quad:r.quad,ok:r.ok},url=await flatURL(raw);await catalog();const m=r.seen?r.m:await settle(raw,r.m),l=m.list;if(ac!==me)return;
     if(!l.length||m.confidence==='low'&&l[0].score<3.5)return setD({step:'start',raw,url,err:"Couldn't read that card. Try more light."});
     setD({step:'done',raw,url,alts:l,conf:m.confidence,info:fresh(l[0])})}catch(e){if(ac===me)setD({step:'start',err:oops(e)})}}
 async function add(){if(D.saving)return;setD({saving:true});await boot;const d=D;let photo=null;if(d.raw&&assets)try{photo=(await assets.upload(await flat(d.raw))).id}catch{toast('Saved without its photo.')}
@@ -135,7 +167,7 @@ const askVal=(c,v,fn)=>{sheetHTML(`<h2>${esc(c.name)}</h2>${links(c)}<form id="v
 $('scan').addEventListener('submit',e=>{e.preventDefault();const v=read('e-');if(v.name)setD({step:'done',conf:'high',err:'',info:same(D.info,v),price:null})});
 let ft;$('scan').addEventListener('input',e=>{if(e.target.id!=='fq')return;clearTimeout(ft);const q=e.target.value;ft=setTimeout(async()=>{try{found=await Engine.search(q)}catch{$('fn').textContent='The card list could not load.';return}const r=$('fr');if(!r||$('fq').value!==q)return;r.hidden=!found.length;r.innerHTML=found.map((c,i)=>row(c,i)).join('');$('fn').textContent=!found.length&&q.trim()?'No cards found.':''},180)});
 $('scan').onclick=e=>{const vv=e.target.closest('[data-v]')?.dataset.v;if(vv)return setD({info:{...D.info,variant:vv}});const k=e.target.closest('[data-pick]')?.dataset.pick;if(k!=null){const c=D.step==='find'?found[k]:D.alts[k];return setD({step:'done',info:fresh(c),conf:'high',price:null,err:''})}
-  const a=e.target.closest('[data-a]')?.dataset.a;if(!a)return;({cam:()=>{warm();camera(doScan)},lib:()=>{warm();pick(0,doScan)},many:()=>{warm();sweepAsk()},find:()=>{Engine.cards().catch(()=>{});setD({step:'find',err:''});$('fq').focus()},alts:()=>setD({conf:'pick'}),
+  const a=e.target.closest('[data-a]')?.dataset.a;if(!a)return;({cam:()=>{warm();camera(doScan,true)},lib:()=>{warm();pick(0,doScan)},many:()=>{warm();sweepAsk()},find:()=>{Engine.cards().catch(()=>{});setD({step:'find',err:''});$('fq').focus()},alts:()=>setD({conf:'pick'}),
   stop:()=>{ac?.abort();ac=null;D={step:'start'};scan()},line:()=>adjust(D.raw,q=>doScan(null,{raw:{im:D.raw.im,quad:q},grade:D.grade})),edit:()=>setD({step:'edit',err:''}),back:()=>setD({step:'done'}),setval:()=>askVal(D.info,D.price?.v,p=>setD({price:p})),add,swstop:()=>{ac?.abort();ac=null;D={step:'start'};scan()},swadd:sweepAdd,new:()=>{D={step:'start'};scan()},
   grade:()=>{G={front:D.raw,fu:D.raw?D.url:'',draft:true,name:D.info.name};if(G.front)runGrade();else grade();go('grade')}})[a]?.()};
 

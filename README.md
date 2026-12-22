@@ -23,5 +23,7 @@ The IPA is unsigned. Sideloadly or AltStore signs it with your Apple ID when ins
 
 ## Credits
 
+Card pictures are recognised from `web/looks.bin`, built by the "Build picture fingerprints" action (run it after adding cards, then copy the file from the `looks-result` branch).
+
 Card data: Pokémon TCG Data, TCGdex (MIT), PokeAPI. Text reading: Tesseract.js (Apache 2.0). Stores: © OpenStreetMap contributors. Fonts: Red Hat Display and Text (OFL).
 Unofficial fan app, not connected to Nintendo, Creatures, GAME FREAK or The Pokémon Company.
