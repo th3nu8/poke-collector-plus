@@ -18,11 +18,13 @@ Settings are in `/opt/poke-collector-plus/.env`. After a change: `systemctl rest
 | --- | --- | --- |
 | Prices | TCGCSV (TCGplayer market prices, near mint) | once a day |
 | Card pictures | pokemontcg.io, Scrydex, TCGdex | once per card, then kept |
-| Stores | OpenStreetMap through the public Overpass server | once a week per area |
+| Stores | OpenStreetMap through public Overpass servers, or Photon when those are full | once a week per area |
 | Shelf stock | sightings posted by people on your server | shown for 3 days |
 | Local listings | eBay Browse API, if you add keys | each search |
 
-The public Overpass server is meant for light use. If many people join, set `OVERPASS_URL` to your own.
+The public Overpass server is meant for light use. If many people join, set `OVERPASS_URL` to your own (several can be listed with commas).
+
+If the Nearby tab fails, `journalctl -u poke-collector-plus -n 50 --no-pager` shows which service refused.
 Scanning and grading run on the phone. Photos are private to the account that took them. Your location is sent to your own server only; the map server gets an area rounded to about 3 miles, and map pictures load from OpenStreetMap. The phone apps get everything, map pictures included, through your server.
 
 Unofficial fan app, not connected to Nintendo, Creatures, GAME FREAK or The Pokémon Company.
