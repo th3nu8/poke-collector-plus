@@ -23,6 +23,6 @@ Settings are in `/opt/poke-collector-plus/.env`. After a change: `systemctl rest
 | Local listings | eBay Browse API, if you add keys | each search |
 
 The public Overpass server is meant for light use. If many people join, set `OVERPASS_URL` to your own.
-Scanning and grading run on the phone. Photos are private to the account that took them. Your location is sent to your own server only; the map server gets an area rounded to about 3 miles, and map pictures load from OpenStreetMap.
+Scanning and grading run on the phone. Photos are private to the account that took them. Your location is sent to your own server only; the map server gets an area rounded to about 3 miles, and map pictures load from OpenStreetMap. The phone apps get everything, map pictures included, through your server.
 
 Unofficial fan app, not connected to Nintendo, Creatures, GAME FREAK or The Pokémon Company.

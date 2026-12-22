@@ -31,7 +31,7 @@ let tt,tend;function toast(m,act,fn,end){tend?.();tend=end;clearTimeout(tt);cons
 
 /* ---------- prices: live from the server, or typed in ---------- */
 let LP={},lpAt=0;
-const liveOf=(cid,v)=>{const p=LP[cid];if(!p)return null;if(p[v]!=null)return p[v];const b=String(v||'').split(',')[0];if(p[b]!=null)return p[b];const a=Object.values(p);return a.length===1?a[0]:null};
+const liveOf=(cid,v)=>{const p=LP[cid];if(!p)return null;if(p[v]!=null)return p[v];const b=String(v||'').split(',')[0];if(p[b]!=null)return p[b];const k=Object.keys(p).filter(x=>x.split(',')[0]===b);if(k.length)return Math.min(...k.map(x=>p[x]));const a=Object.values(p);return a.length===1?a[0]:null}; // a plain "Holo" takes the lowest of its kinds
 const slabbed=c=>/^(PSA|CGC|BGS)/.test(c.cond||'');
 const val=c=>c.price?.v??(slabbed(c)?null:liveOf(cidOf(c),c.variant));
 const mine=v=>({v,manual:true,t:Date.now()});
@@ -110,7 +110,7 @@ async function doScan(file,o={}){
     const tick=setInterval(()=>{if(ac===me&&$('pg'))$('pg').style.width=prog*100+'%'},150);try{await Engine.load(v=>prog=v)}catch{throw fail('The scanner could not download. Check your connection.')}finally{clearInterval(tick)}
     if(ac!==me)return;setD({msg:'Reading',prog:null});await new Promise(r=>setTimeout(r,30));
     const r=o.raw?{im:o.raw.im,quad:o.raw.quad,ok:true,m:Engine.match(await Engine.read(o.raw.im,o.raw.quad,true))}:await Engine.scan(bmp,()=>ac===me&&setD({msg:'Looking closer'}));if(ac!==me)return;
-    const raw={im:r.im,quad:r.quad,ok:r.ok},url=await flatURL(raw);await catalog();const m=await settle(raw,r.m),l=m.list;if(ac!==me)return;if(l.length)HOME?.want?.([l[0].cid]);
+    const raw={im:r.im,quad:r.quad,ok:r.ok},url=await flatURL(raw);await catalog();const m=await settle(raw,r.m),l=m.list;if(ac!==me)return;
     if(!l.length||m.confidence==='low'&&l[0].score<3.5)return setD({step:'start',raw,url,err:"Couldn't read that card. Try more light."});
     setD({step:'done',raw,url,alts:l,conf:m.confidence,info:fresh(l[0])})}catch(e){if(ac===me)setD({step:'start',err:oops(e)})}}
 async function add(){if(D.saving)return;setD({saving:true});await boot;const d=D;let photo=null;if(d.raw&&assets)try{photo=(await assets.upload(await flat(d.raw))).id}catch{toast('Saved without its photo.')}
@@ -120,7 +120,7 @@ const same=(o,v)=>{const n={...o,...v};if(['name','set','number'].some(k=>(o?.[k
 const askVal=(c,v,fn)=>{sheetHTML(`<h2>${esc(c.name)}</h2>${links(c)}<form id="vform" class="setval"><label>Value ($)<input id="s-val" inputmode="decimal" value="${esc(v??'')}" placeholder="0.00"></label><button class="go">Save</button></form>${v&&HOME?'<button class="txt" id="vlive">Use the live price</button>':''}`);$('vform').onsubmit=e=>{e.preventDefault();const n=pos($('s-val').value);$('sheet').close();fn(n?mine(n):null)};if($('vlive'))$('vlive').onclick=()=>{$('sheet').close();fn(null)}};
 $('scan').addEventListener('submit',e=>{e.preventDefault();const v=read('e-');if(v.name)setD({step:'done',conf:'high',err:'',info:same(D.info,v),price:null})});
 let ft;$('scan').addEventListener('input',e=>{if(e.target.id!=='fq')return;clearTimeout(ft);const q=e.target.value;ft=setTimeout(async()=>{try{found=await Engine.search(q)}catch{$('fn').textContent='The card list could not load.';return}const r=$('fr');if(!r||$('fq').value!==q)return;r.hidden=!found.length;r.innerHTML=found.map((c,i)=>row(c,i)).join('');$('fn').textContent=!found.length&&q.trim()?'No cards found.':''},180)});
-$('scan').onclick=e=>{const vv=e.target.closest('[data-v]')?.dataset.v;if(vv)return setD({info:{...D.info,variant:vv}});const k=e.target.closest('[data-pick]')?.dataset.pick;if(k!=null){const c=D.step==='find'?found[k]:D.alts[k];HOME?.want?.([c.cid]);return setD({step:'done',info:fresh(c),conf:'high',price:null,err:''})}
+$('scan').onclick=e=>{const vv=e.target.closest('[data-v]')?.dataset.v;if(vv)return setD({info:{...D.info,variant:vv}});const k=e.target.closest('[data-pick]')?.dataset.pick;if(k!=null){const c=D.step==='find'?found[k]:D.alts[k];return setD({step:'done',info:fresh(c),conf:'high',price:null,err:''})}
   const a=e.target.closest('[data-a]')?.dataset.a;if(!a)return;({cam:()=>{warm();camera(doScan)},lib:()=>{warm();pick(0,doScan)},many:()=>{warm();sweepAsk()},find:()=>{Engine.cards().catch(()=>{});setD({step:'find',err:''});$('fq').focus()},alts:()=>setD({conf:'pick'}),
   stop:()=>{ac?.abort();ac=null;D={step:'start'};scan()},line:()=>adjust(D.raw,q=>doScan(null,{raw:{im:D.raw.im,quad:q},grade:D.grade})),edit:()=>setD({step:'edit',err:''}),back:()=>setD({step:'done'}),setval:()=>askVal(D.info,D.price?.v,p=>setD({price:p})),add,swstop:()=>{ac?.abort();ac=null;D={step:'start'};scan()},swadd:sweepAdd,new:()=>{D={step:'start'};scan()},
   grade:()=>{G={front:D.raw,fu:D.raw?D.url:'',draft:true,name:D.info.name};if(G.front)runGrade();else grade();go('grade')}})[a]?.()};

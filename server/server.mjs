@@ -1,8 +1,8 @@
 // Poke Collector Plus server. Node 22.13 or newer, no packages needed.
 import http from 'node:http';import fs from 'node:fs';import path from 'node:path';import zlib from 'node:zlib';import crypto from 'node:crypto';import{promisify}from'node:util';import{DatabaseSync}from'node:sqlite';import{fileURLToPath}from'node:url';
 const DIR=path.dirname(fileURLToPath(import.meta.url)),E=process.env,PORT=+E.PORT||3377,HOST=E.HOST||'127.0.0.1',DATA=E.DATA_DIR||path.join(DIR,'storage'),PUB=path.join(DIR,'public'),UA='PokeCollectorPlus/1.0'+(E.CONTACT?` (${E.CONTACT})`:'');
-const U={tcg:E.TCGCSV_URL||'https://tcgcsv.com',over:E.OVERPASS_URL||'https://overpass-api.de/api/interpreter',zip:E.ZIP_URL||'https://api.zippopotam.us',ebay:E.EBAY_URL||'https://api.ebay.com',img:E.IMAGE_URL||''};
-for(const d of['photos','img'])fs.mkdirSync(path.join(DATA,d),{recursive:true});
+const U={tcg:E.TCGCSV_URL||'https://tcgcsv.com',over:E.OVERPASS_URL||'https://overpass-api.de/api/interpreter',zip:E.ZIP_URL||'https://api.zippopotam.us',ebay:E.EBAY_URL||'https://api.ebay.com',img:E.IMAGE_URL||'',tile:E.TILE_URL||'https://tile.openstreetmap.org'};
+for(const d of['photos','img','tiles'])fs.mkdirSync(path.join(DATA,d),{recursive:true});
 const db=new DatabaseSync(path.join(DATA,'app.db'));
 db.exec(`pragma journal_mode=wal;pragma foreign_keys=on;pragma busy_timeout=4000;
 create table if not exists users(id integer primary key,name text unique collate nocase not null,pass text not null,made integer not null);
@@ -105,6 +105,10 @@ async function picture(req,res,id){const m=MAP.cards[id];if(!m)return send(res,4
     if(!pull.has(f))pull.set(f,(async()=>{const u=m.i||`https://images.pokemontcg.io/${m.s}/${m.n}.png`,r=await get(U.img?U.img+new URL(u).pathname:u),x=Buffer.from(await r.arrayBuffer());if(!/^image\/(png|webp|jpeg)/.test(r.headers.get('content-type')||'')||x.length>5e6)throw new Error('not a picture');await fs.promises.writeFile(f+'.tmp',x);await fs.promises.rename(f+'.tmp',f);return x})().finally(()=>pull.delete(f)));
     try{b=await pull.get(f)}catch{return send(res,404,'Not found',{'Cache-Control':'private, max-age=3600'})}}
   send(res,200,b,{'Content-Type':b[0]===0x89?'image/png':b[0]===0xff?'image/jpeg':'image/webp','Cache-Control':'private, max-age=31536000, immutable'})}
+// map pictures for the phone apps, kept for a week so the map service is asked as little as possible
+async function tile(req,res,p,u){const m=/^\/tile\/(\d{1,2})\/(\d{1,6})\/(\d{1,6})$/.exec(p),[z,x,y]=(m||[]).slice(1).map(Number);if(!m||z>18||x>=2**z||y>=2**z)return send(res,404,'Not found');const f=path.join(DATA,'tiles',`${z}-${x}-${y}`);let b,old=true;try{b=await fs.promises.readFile(f);old=now()-(await fs.promises.stat(f)).mtimeMs>7*DAY}catch{}
+  if(old){limit('tile:'+u.id,1500,36e5);if(!pull.has(f))pull.set(f,(async()=>{const r=await get(`${U.tile}/${z}/${x}/${y}.png`,{ms:12000}),d=Buffer.from(await r.arrayBuffer());if(d[0]!==0x89||d.length>1e6)throw new Error('not a picture');const t=f+'.'+crypto.randomBytes(4).toString('hex');await fs.promises.writeFile(t,d);await fs.promises.rename(t,f);return d})().finally(()=>pull.delete(f)));try{b=await pull.get(f)}catch{if(!b)return send(res,404,'Not found')}}
+  send(res,200,b,{'Content-Type':'image/png','Cache-Control':'private, max-age=604800'})}
 const server=http.createServer(async(req,res)=>{try{const og=req.headers.origin;if(og&&ORIGINS.has(og)){res.setHeader('Access-Control-Allow-Origin',og);res.setHeader('Vary','Origin');if(req.method==='OPTIONS'){res.writeHead(204,{'Access-Control-Allow-Methods':'GET,POST,PUT,DELETE','Access-Control-Allow-Headers':'authorization,content-type,x-pcp','Access-Control-Max-Age':'86400'});return res.end()}}const url=new URL(req.url,'http://x'),p=decodeURIComponent(url.pathname),k=req.method+' '+p,u=who(req);
     if(!['GET','HEAD'].includes(req.method)&&req.headers['x-pcp']!=='1')throw new Bad(403,'Reload the page and try again.');
     if(p==='/health')return json(res,{ok:true});if(API[k])return await API[k](req,res);
@@ -113,6 +117,7 @@ const server=http.createServer(async(req,res)=>{try{const og=req.headers.origin;
     if(p==='/login')return u?send(res,302,null,{Location:'/'}):serve(req,res,'login.html');if(/^\/(login\.js|icon\.svg|app\.webmanifest)$/.test(p))return serve(req,res,p.slice(1));
     if(!u)return p==='/'?send(res,302,null,{Location:'/login'}):send(res,401,'Sign in first.');
     if(p.startsWith('/img/'))return await picture(req,res,p.slice(5));
+    if(p.startsWith('/tile/'))return await tile(req,res,p,u);
     if(p.startsWith('/_blob/')){const r=one('select * from photos where id=? and user=?',p.slice(7),u.id);if(!r)return send(res,404,'Not found');return send(res,200,await fs.promises.readFile(path.join(DATA,'photos',r.id)),{'Content-Type':r.type,'Cache-Control':'private, max-age=31536000, immutable'})}
     serve(req,res,p==='/'?'index.html':p.slice(1));
   }catch(e){if(res.headersSent)return res.destroy();if(e instanceof Bad)return json(res,{error:e.message},e.code);if(e instanceof URIError)return json(res,{error:'Bad request.'},400);console.error(e);json(res,{error:'Something went wrong on the server.'},500)}});

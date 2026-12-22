@@ -34,17 +34,16 @@ import java.net.URL;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
-import java.util.Set;
+import org.json.JSONException;
+import org.json.JSONObject;
 
-/** Shows the bundled app and gives it a camera, location, sharing and a few whitelisted downloads. */
+/** Shows the bundled app and gives it a camera, location, sharing and pictures from its one server. */
 public class MainActivity extends Activity {
-    static final String HOST = "appassets.androidplatform.net", HOME = "https://" + HOST + "/index.html", AGENT = "PokeCollectorPlus/1.0 (Android)";
-    static final Set<String> PICTURES = new HashSet<String>(Arrays.asList("images.pokemontcg.io", "images.scrydex.com", "assets.tcgdex.net"));
-    static final Set<String> DATA = new HashSet<String>(Arrays.asList("api.tcgdex.net", "overpass-api.de", "api.zippopotam.us"));
+    static final String HOST = "appassets.androidplatform.net", HOME = "https://" + HOST + "/index.html", AGENT = "PokeCollectorPlus/1.1 (Android)";
     static final int ASK_CAMERA = 1, ASK_PLACE = 2, ASK_SHOOT = 3, PICK = 4;
 
+    private String server; // the only address this app fetches from, set in server.json
     private WebView web;
     private PermissionRequest camera;
     private String placeOrigin;
@@ -55,6 +54,9 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        try {
+            server = new JSONObject(new String(all(getAssets().open("www/server.json"), 10000), "UTF-8")).getString("server");
+        } catch (IOException e) { throw new IllegalStateException(e); } catch (JSONException e) { throw new IllegalStateException(e); }
         web = new WebView(this);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         WebSettings s = web.getSettings();
@@ -65,7 +67,7 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(true);
         s.setTextZoom(100);
-        s.setUserAgentString(s.getUserAgentString() + " PokeCollectorPlus/1.0");
+        s.setUserAgentString(s.getUserAgentString() + " PokeCollectorPlus/1.1");
         web.addJavascriptInterface(new Bridge(), "Native");
         web.setWebViewClient(new Pages());
         web.setWebChromeClient(new Chrome());
@@ -120,12 +122,13 @@ public class MainActivity extends Activity {
 
     static WebResourceResponse none(int code) { return answer(code, "text/plain", new ByteArrayInputStream(new byte[0]), "no-store"); }
 
-    private byte[] fetch(Uri u, int wait, int max) throws IOException {
-        HttpURLConnection c = (HttpURLConnection) new URL(u.toString()).openConnection();
+    private byte[] fetch(String url, String token, int max) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(12000);
-        c.setReadTimeout(wait);
+        c.setReadTimeout(20000);
         c.setInstanceFollowRedirects(false);
         c.setRequestProperty("User-Agent", AGENT);
+        c.setRequestProperty("Authorization", "Bearer " + token);
         try {
             if (c.getResponseCode() != 200) throw new IOException("status " + c.getResponseCode());
             return all(c.getInputStream(), max);
@@ -140,15 +143,19 @@ public class MainActivity extends Activity {
         } catch (Exception e) { throw new IllegalStateException(e); }
     }
 
-    private WebResourceResponse picture(Uri u) throws IOException {
-        File d = new File(getCacheDir(), "cards"), f = new File(d, sha(u.toString()));
+    /** A card picture or map piece from the server, kept on the phone. Map pieces are refreshed after a week. */
+    private WebResourceResponse picture(String path, String token) throws IOException {
+        File d = new File(getCacheDir(), "cards"), f = new File(d, sha(path));
         d.mkdirs();
-        if (!f.exists()) {
-            byte[] b = fetch(u, 20000, 6000000);
-            File t = File.createTempFile("get", null, d);
-            FileOutputStream o = new FileOutputStream(t);
-            try { o.write(b); } finally { o.close(); }
-            if (!t.renameTo(f)) t.delete();
+        boolean old = path.startsWith("/tile/") && System.currentTimeMillis() - f.lastModified() > 604800000L;
+        if (!f.exists() || old) {
+            try {
+                byte[] b = fetch(server + path, token, 6000000);
+                File t = File.createTempFile("get", null, d);
+                FileOutputStream o = new FileOutputStream(t);
+                try { o.write(b); } finally { o.close(); }
+                if (!t.renameTo(f)) t.delete();
+            } catch (IOException e) { if (!f.exists()) throw e; }
         }
         byte[] b = all(new FileInputStream(f), 6000000);
         String type = b.length > 3 && b[0] == (byte) 0x89 ? "image/png" : b.length > 3 && b[0] == (byte) 0xff ? "image/jpeg" : "image/webp";
@@ -171,15 +178,15 @@ public class MainActivity extends Activity {
             if (!HOST.equals(u.getHost())) return null;
             String p = u.getPath() == null ? "/" : u.getPath();
             try {
-                if (p.equals("/img") || p.equals("/net")) {
-                    Uri to = Uri.parse(String.valueOf(u.getQueryParameter("u")));
-                    if (!"https".equals(to.getScheme()) || to.getPort() != -1 || !(p.equals("/img") ? PICTURES : DATA).contains(to.getHost())) return none(403);
-                    return p.equals("/img") ? picture(to) : answer(200, "application/json", new ByteArrayInputStream(fetch(to, 40000, 12000000)), "no-store");
+                if (p.equals("/srv")) {
+                    String path = String.valueOf(u.getQueryParameter("p")), token = String.valueOf(u.getQueryParameter("t"));
+                    if (!path.matches("/(img|tile)/[A-Za-z0-9%~_./:!-]{1,200}") || path.contains("..") || !token.matches("[A-Za-z0-9_-]{20,100}")) return none(403);
+                    return picture(path, token);
                 }
                 if (p.equals("/")) p = "/index.html";
                 if (p.contains("..")) return none(404);
                 return answer(200, type(p), getAssets().open("www" + p), "no-cache");
-            } catch (IOException e) { return none(p.equals("/net") ? 502 : 404); }
+            } catch (IOException e) { return none(404); }
         }
 
         // replaces the String version from Android 7 on; no @Override because the compile platform is older

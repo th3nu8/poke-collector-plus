@@ -1,16 +1,19 @@
-// Shows the bundled app and gives it a camera, location, sharing and a few whitelisted downloads.
+// Shows the bundled app and gives it a camera, location, sharing and pictures from its one server.
 import CryptoKit
 import UIKit
 import WebKit
 
-let agent = "PokeCollectorPlus/1.0 (iOS)"
+let agent = "PokeCollectorPlus/1.1 (iOS)"
 let home = URL(string: "pokeplus://app/index.html")!
 
-/// Serves the bundled files, plus /img (card pictures, kept on the phone) and /net (price and store lookups).
+/// Serves the bundled files, plus /srv: card pictures and map pieces from the server, kept on the phone.
 final class Files: NSObject, WKURLSchemeHandler {
-    private let pictures: Set<String> = ["images.pokemontcg.io", "images.scrydex.com", "assets.tcgdex.net"]
-    private let data: Set<String> = ["api.tcgdex.net", "overpass-api.de", "api.zippopotam.us"]
     private let root = Bundle.main.bundleURL.appendingPathComponent("www", isDirectory: true)
+    /// The only address this app fetches from, set in server.json.
+    private lazy var server: String = {
+        guard let d = try? Data(contentsOf: root.appendingPathComponent("server.json")), let o = try? JSONSerialization.jsonObject(with: d) as? [String: String] else { return "" }
+        return o["server"] ?? ""
+    }()
     private let cache: URL = {
         let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("cards", isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
@@ -51,18 +54,26 @@ final class Files: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         live.insert(ObjectIdentifier(task))
         guard let url = task.request.url, let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return answer(task, 404, "text/plain", Data()) }
-        if url.path == "/img" || url.path == "/net" {
-            let picture = url.path == "/img"
-            guard let raw = parts.queryItems?.first(where: { $0.name == "u" })?.value, let to = URL(string: raw), to.scheme == "https", to.port == nil,
-                  let host = to.host, (picture ? pictures : data).contains(host) else { return answer(task, 403, "text/plain", Data()) }
-            let name = SHA256.hash(data: Data(raw.utf8)).map { String(format: "%02x", $0) }.joined()
+        if url.path == "/srv" {
+            let q = parts.queryItems ?? []
+            guard let path = q.first(where: { $0.name == "p" })?.value, let token = q.first(where: { $0.name == "t" })?.value,
+                  path.range(of: "^/(img|tile)/[A-Za-z0-9%~_./:!-]{1,200}$", options: .regularExpression) != nil, !path.contains(".."),
+                  token.range(of: "^[A-Za-z0-9_-]{20,100}$", options: .regularExpression) != nil, let to = URL(string: server + path) else { return answer(task, 403, "text/plain", Data()) }
+            let name = SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined()
             let file = cache.appendingPathComponent(name)
-            if picture, let saved = try? Data(contentsOf: file) { return answer(task, 200, kind(saved), saved, "max-age=31536000, immutable") }
-            session.dataTask(with: to) { [weak self] body, response, _ in
+            let saved = try? Data(contentsOf: file)
+            let made = (try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate]) as? Date ?? .distantPast
+            if let saved = saved, !path.hasPrefix("/tile/") || Date().timeIntervalSince(made) < 604_800 { return answer(task, 200, kind(saved), saved, "max-age=604800") }
+            var ask = URLRequest(url: to)
+            ask.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            session.dataTask(with: ask) { [weak self] body, response, _ in
                 guard let self = self else { return }
-                guard let body = body, (response as? HTTPURLResponse)?.statusCode == 200, body.count < 12_000_000 else { return self.answer(task, picture ? 404 : 502, "text/plain", Data(), "no-store") }
-                if picture { try? body.write(to: file, options: .atomic) }
-                self.answer(task, 200, picture ? self.kind(body) : "application/json", body, picture ? "max-age=31536000, immutable" : "no-store")
+                if let body = body, (response as? HTTPURLResponse)?.statusCode == 200, body.count < 6_000_000 {
+                    try? body.write(to: file, options: .atomic)
+                    return self.answer(task, 200, self.kind(body), body, "max-age=604800")
+                }
+                if let saved = saved { return self.answer(task, 200, self.kind(saved), saved, "no-store") }
+                self.answer(task, 404, "text/plain", Data(), "no-store")
             }.resume()
             return
         }

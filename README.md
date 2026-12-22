@@ -6,7 +6,7 @@ Scan, value, grade and collect Pokémon cards, and find them near you.
 | --- | --- |
 | `web/` | The app itself: scanner, grader, collection, binders, decks. Plain JavaScript, no build step. |
 | `server/` | Self-hosted server: accounts, sync, daily prices, sightings. See `server/README.md`. |
-| `native/` | What the phone apps add: on-device storage, offline saving, direct price and store lookups. |
+| `native/` | What the phone apps add: offline saving and the link to the one server in `server.json`. Change that address and rebuild to use your own server. |
 | `android/` | Android shell. `KEY_PASS=... bash android/build.sh` makes the APK. |
 | `ios/` | iPhone shell. `bash ios/build.sh` on a Mac makes the IPA. |
 | `tools/` | Bundler, icons, card data builders and accuracy tests. |
