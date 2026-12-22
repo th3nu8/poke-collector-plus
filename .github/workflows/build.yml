@@ -1,0 +1,37 @@
+name: Build apps
+on:
+  push:
+    branches: [main]
+    paths: ['web/**', 'native/**', 'android/**', 'ios/**', 'server/web/**', 'tools/bundle.py', '.github/workflows/build.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  VERSION_CODE: ${{ github.run_number }}
+  VERSION_NAME: 1.0.${{ github.run_number }}
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash ios/build.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: PokeCollectorPlus-ipa, path: dist/PokeCollectorPlus.ipa, if-no-files-found: error }
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      KEY: ${{ secrets.ANDROID_KEYSTORE }}
+      KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        if: env.KEY != ''
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends aapt apksigner zipalign dalvik-exchange libandroid-23-java openjdk-21-jdk-headless
+          echo "$KEY" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          KEYSTORE="$RUNNER_TEMP/release.keystore" bash android/build.sh
+      - uses: actions/upload-artifact@v4
+        if: env.KEY != ''
+        with: { name: PokeCollectorPlus-apk, path: dist/PokeCollectorPlus.apk, if-no-files-found: error }

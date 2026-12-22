@@ -1,0 +1,5 @@
+Text reading: Tesseract.js 7.0.0 and tesseract.js-core 7.0.0 (Apache License 2.0), with the English "best" model.
+worker.min.js has one local fix: language names, not their data, are passed to initialisation.
+Card list: github.com/PokemonTCG/pokemon-tcg-data, snapshot of 2026-11-08.
+Variants, Japanese and Chinese sets: github.com/tcgdex/cards-database, MIT License, Copyright (c) 2021 TCGdex.
+Pokemon names: github.com/PokeAPI/pokeapi.

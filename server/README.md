@@ -1,0 +1,28 @@
+# Poke Collector Plus
+
+Scan, value, grade and collect Pokémon cards, and find them near you. One Node file, a SQLite database, no packages to install.
+
+## Run it
+
+Needs Node 22.13 or newer.
+
+    sudo bash install.sh   # from this folder, or from dist/server in the repo
+
+It listens on `127.0.0.1:3377`. In your Cloudflare tunnel, add a public hostname that points to `http://127.0.0.1:3377`. The camera and location only work over https, which the tunnel gives you. **Open it and create your account right away: the first account needs no invite.**
+
+Settings are in `/opt/poke-collector-plus/.env`. After a change: `systemctl restart poke-collector-plus`. To update, unzip the new version and run `install.sh` again. Your data stays in `/var/lib/poke-collector-plus`; back up that folder.
+
+## Where things come from
+
+| What | Source | How often |
+| --- | --- | --- |
+| Prices | TCGCSV (TCGplayer market prices, near mint) | once a day |
+| Card pictures | pokemontcg.io, Scrydex, TCGdex | once per card, then kept |
+| Stores | OpenStreetMap through the public Overpass server | once a week per area |
+| Shelf stock | sightings posted by people on your server | shown for 3 days |
+| Local listings | eBay Browse API, if you add keys | each search |
+
+The public Overpass server is meant for light use. If many people join, set `OVERPASS_URL` to your own.
+Scanning and grading run on the phone. Photos are private to the account that took them. Your location is sent to your own server only; the map server gets an area rounded to about 3 miles, and map pictures load from OpenStreetMap.
+
+Unofficial fan app, not connected to Nintendo, Creatures, GAME FREAK or The Pokémon Company.

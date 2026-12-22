@@ -1,0 +1,161 @@
+/* Collection, scanning, grading and saving. plus.js adds browsing, binders and decks; nearby.js adds stores. */
+const $=i=>document.getElementById(i);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const usd=n=>Number.isFinite(n)?n.toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:n>=1000?0:2}):'–';
+const pos=v=>{const n=typeof v==='string'?parseFloat(v.replace(/[$,]/g,'')):v;return Number.isFinite(n)&&n>0?n:null};
+const day=t=>new Date(t).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
+const use=n=>window.claude?.use?window.claude.use(n).catch(()=>null):Promise.resolve(null);
+const HOME=window.PCP; // set by shim.js when the app runs on its own server
+const CONDS=['Near mint','Lightly played','Moderately played','Heavily played','Damaged','PSA 10','PSA 9','PSA 8','CGC 10','BGS 9.5'];
+const VARS=['Normal','Holo','Reverse holo','1st Edition','1st Edition holo','Shadowless','Unlimited','Full art','Promo','Other'];
+const opts=(a,v)=>(a.includes(v)||!v?a:[v,...a]).map(x=>`<option${x===v?' selected':''}>${esc(x)}</option>`).join('');
+const I=(p)=>`<svg viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`,IC={photo:I('<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.800"/><path d="M4 18l5-4 3 2 4-5 5 6"/>'),find:I('<circle cx="11" cy="11" r="7"/><path d="M16 16l5 5"/>'),many:I('<rect x="3" y="3" width="7" height="8" rx="1.500"/><rect x="14" y="3" width="7" height="8" rx="1.500"/><rect x="3" y="14" width="7" height="8" rx="1.500"/><rect x="14" y="14" width="7" height="8" rx="1.500"/>'),tune:I('<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>'),star:I('<path d="M12 3.500l2.600 5.400 5.900.800-4.300 4.100 1 5.900L12 16.900 6.800 19.700l1-5.900L3.500 9.700l5.900-.800z"/>'),grade:I('<circle cx="12" cy="9" r="6"/><path d="M8.500 14.500L7 22l5-3 5 3-1.500-7.500"/>')};
+
+/* ---------- storage ---------- */
+let cards=[],db=null,base='',assets=null,offline=false,cardsLive=false;const chain={};
+let booted=false;const boot=(async()=>{const[d,u,a]=await Promise.all([use('db'),use('user'),use('assets')]);assets=a;let id=null;try{id=u&&await u.id()}catch{}
+  if(!d||!id){offline=cardsLive=true;say('Not signed in. Cards will be lost when you close this page.');return}
+  db=d;base='data/users/'+id;const slow=setTimeout(()=>say('Still loading.'),10000);
+  db.collection(base).onSnapshot(s=>{clearTimeout(slow);say('');cards=s.docs.map(x=>({...x.data(),id:x.id}));if(!s.metadata?.fromCache)cardsLive=true;list()},()=>{clearTimeout(slow);say('Your cards could not load. Reopen the app.')})})();
+const say=t=>{$('notice').textContent=t;$('notice').hidden=!t};boot.then(()=>booted=true);
+let busyW=0;const waitW=[];
+async function write(path,data){ // at most four saves at once, one retry
+  if(busyW>=4)await new Promise(r=>waitW.push(r));busyW++;
+  try{try{await db.doc(path).set(data)}catch(e){if(!/unavailable|exhausted/.test(e?.code))throw e;await new Promise(r=>setTimeout(r,800+Math.random()*900));await db.doc(path).set(data)}}finally{busyW--;waitW.shift()?.()}}
+const strip=c=>{const d=JSON.parse(JSON.stringify(c));delete d.id;return d};
+async function putMany(L){if(!booted)await boot;cards.push(...L);list();if(!db)return;let bad=0;await Promise.all(L.map(c=>write(base+'/'+c.id,strip(c)).catch(()=>bad++)));if(bad)toast(`${bad} card${bad>1?'s':''} did not save. Try again.`)}
+async function put(c){if(!booted)await boot;const i=cards.findIndex(x=>x.id===c.id);if(i<0)cards.push(c);else cards[i]=c;list();if(!db)return;const d=strip(c),p=(chain[c.id]||Promise.resolve()).catch(()=>{}).then(()=>write(base+'/'+c.id,d));chain[c.id]=p;try{await p}catch{toast('That did not save. Try again.')}}
+async function drop(c){cards=cards.filter(x=>x.id!==c.id);list();if(db)try{await db.doc(base+'/'+c.id).delete()}catch{cards.push(c);list();return toast('Could not remove that card.')}
+  let undone=false;toast(c.name+' removed','Undo',()=>{undone=true;put(c)},()=>{if(!undone&&c.photo&&assets)assets.delete(c.photo).catch(()=>{})})}
+let tt,tend;function toast(m,act,fn,end){tend?.();tend=end;clearTimeout(tt);const t=$('toast');t.textContent=m;if(act){const b=document.createElement('button');b.textContent=act;b.onclick=()=>{fn();t.hidden=true;clearTimeout(tt);tend=null};t.append(b)}([$('sheet'),$('dlg')].find(d=>d.open)||document.body).append(t);t.hidden=false;tt=setTimeout(()=>{t.hidden=true;tend?.();tend=null},act?8000:2600)}
+
+/* ---------- prices: live from the server, or typed in ---------- */
+let LP={},lpAt=0;
+const liveOf=(cid,v)=>{const p=LP[cid];if(!p)return null;if(p[v]!=null)return p[v];const b=String(v||'').split(',')[0];if(p[b]!=null)return p[b];const a=Object.values(p);return a.length===1?a[0]:null};
+const slabbed=c=>/^(PSA|CGC|BGS)/.test(c.cond||'');
+const val=c=>c.price?.v??(slabbed(c)?null:liveOf(cidOf(c),c.variant));
+const mine=v=>({v,manual:true,t:Date.now()});
+
+/* ---------- collection ---------- */
+const src=c=>c.photo?HOME?.photo?HOME.photo(c.photo):'/_blob/'+encodeURIComponent(c.photo):c.local||'';
+const picURL=cid=>HOME?HOME.pic?HOME.pic(cid):'/img/'+encodeURIComponent(cid):''; // the printed card's own picture
+const pic=c=>{const k=K.by.get(cidOf(c));return`<div class="pic">${src(c)?`<img src="${esc(src(c))}" alt="" loading="lazy">`:k?face(k):`<b>${esc(c.name)}</b>`}${c.grade?`<i>${esc(c.grade.overall)}</i>`:''}</div>`};
+function list(){if(typeof tally==='function'){tally();snapDay();paint()}
+  const n=cards.reduce((a,c)=>a+(c.qty||1),0);$('sum').textContent=usd(cards.reduce((a,c)=>a+(val(c)||0)*(c.qty||1),0));$('count').textContent=n===1?'1 card':n+' cards';$('full').hidden=!cards.length;$('empty').hidden=!!cards.length||!cardsLive;
+  const q=$('q').value.trim().toLowerCase(),s=$('sort').value,L=cards.filter(c=>[c.name,c.set,c.number,c.note,c.from].join(' ').toLowerCase().includes(q)).sort((a,b)=>s==='val'?(val(b)||0)-(val(a)||0):s==='name'?a.name.localeCompare(b.name):b.added-a.added);
+  $('none').hidden=!!L.length;$('grid').innerHTML=L.map(c=>`<button class="item" data-id="${esc(c.id)}" aria-label="${esc(c.name)}, ${usd(val(c))}">${pic(c)}<strong>${esc(c.name)}${c.qty>1?' ×'+esc(c.qty):''}</strong><span class="num">${usd(val(c))}</span></button>`).join('')}
+$('q').oninput=$('sort').onchange=list;$('grid').onclick=e=>{const b=e.target.closest('[data-id]');if(b)detail(b.dataset.id)};
+
+/* ---------- photos ---------- */
+const fail=m=>Object.assign(new Error(m),{friendly:m}),oops=e=>e?.friendly||'Something went wrong. Try again.';
+const jpg=(cv,q=.9)=>new Promise((y,n)=>cv.toBlob(b=>b?y(b):n(fail('That photo could not be read.')),'image/jpeg',q));
+const open=async f=>{if(f instanceof HTMLCanvasElement)return f;try{return await createImageBitmap(f)}catch{throw fail('That photo could not be opened.')}};
+const flat=(s,w=860)=>jpg(Engine.canvas(Engine.warp(s.im,s.quad,w,Math.round(w*1.397))));   // s = {im, quad}
+const flatURL=async s=>URL.createObjectURL(await flat(s,500));
+let onpick=null;function pick(cam,fn){onpick=fn;const f=$(cam?'cam':'lib');f.value='';f.click()}
+$('cam').onchange=$('lib').onchange=e=>{const f=e.target.files[0];if(f&&onpick)onpick(f)};
+
+/* live camera: outlines the card and takes the picture by itself once it holds still */
+let CAM=null;
+async function camera(fn){if(!navigator.mediaDevices?.getUserMedia||!HOME)return pick(1,fn);let st;try{st=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:2560},height:{ideal:1440}}})}catch{return pick(1,fn)}
+  const v=$('vid');v.srcObject=st;CAM={st,fn,last:null,still:0,busy:false};$('live').showModal();await v.play().catch(()=>{});tickCam()}
+function stopCam(){CAM?.st.getTracks().forEach(t=>t.stop());CAM=null;$('vid').srcObject=null;if($('live').open)$('live').close()}
+function shoot(){const v=$('vid'),c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);const f=CAM.fn;stopCam();f(c)}
+function tickCam(){if(!CAM)return;const v=$('vid'),me=CAM;if(v.videoWidth){const c=document.createElement('canvas'),k=420/Math.max(v.videoWidth,v.videoHeight);c.width=v.videoWidth*k|0;c.height=v.videoHeight*k|0;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(v,0,0,c.width,c.height);const f=Engine.locate(g.getImageData(0,0,c.width,c.height)),s=$('vsvg');s.setAttribute('viewBox',`0 0 ${c.width} ${c.height}`);
+    let d=1;if(f.ok&&me.last)d=Math.max(...f.quad.map((p,i)=>Math.hypot(p[0]-me.last[i][0],p[1]-me.last[i][1])))/c.width;me.still=f.ok&&d<.018?me.still+1:0;me.last=f.ok?f.quad:null;s.innerHTML=f.ok?`<polygon points="${f.quad.map(p=>p.join()).join(' ')}" class="${me.still?'lock':''}"/>`:'';if(me.still>=3)return shoot()}
+  setTimeout(tickCam,90)}
+$('snap').onclick=()=>CAM&&shoot();$('camx').onclick=stopCam;$('live').addEventListener('close',()=>CAM&&stopCam());
+
+/* corner adjuster */
+let A=null;
+async function adjust(s,done){const u=URL.createObjectURL(await jpg(Engine.canvas(s.im),.8));A={s,q:s.quad.map(p=>[...p]),done,i:-1};$('aimg').src=u;await $('aimg').decode().catch(()=>{});$('asvg').setAttribute('viewBox',`0 0 ${s.im.width} ${s.im.height}`);aDraw();$('adj').showModal()}
+function aDraw(){const r=A.s.im.width/28;$('asvg').innerHTML=`<polygon points="${A.q.map(p=>p.join()).join(' ')}" fill="none" stroke="#ffd447" stroke-width="${r/6}"/>`+A.q.map((p,i)=>`<circle data-i="${i}" cx="${p[0]}" cy="${p[1]}" r="${r}" stroke-width="${r/6}"/>`).join('')}
+const aPt=e=>{const b=$('asvg').getBoundingClientRect(),w=A.s.im.width,h=A.s.im.height;return[Math.min(w,Math.max(0,(e.clientX-b.left)/b.width*w)),Math.min(h,Math.max(0,(e.clientY-b.top)/b.height*h))]};
+$('abox').onpointerdown=e=>{if(!A)return;const p=aPt(e);let b=1e18;A.q.forEach((q,i)=>{const d=(q[0]-p[0])**2+(q[1]-p[1])**2;if(d<b){b=d;A.i=i}});A.off=[A.q[A.i][0]-p[0],A.q[A.i][1]-p[1]];$('abox').setPointerCapture(e.pointerId)};
+$('abox').onpointermove=e=>{if(!A||A.i<0)return;const p=aPt(e),q=A.q[A.i]=[p[0]+A.off[0],p[1]+A.off[1]];aDraw();const L=$('loupe'),g=L.getContext('2d'),z=A.s.im.width/14,k=$('aimg').naturalWidth/A.s.im.width;L.hidden=false;L.style.left=q[0]<A.s.im.width/2?'auto':'6px';L.style.right=q[0]<A.s.im.width/2?'6px':'auto';g.fillStyle='#000';g.fillRect(0,0,112,112);g.drawImage($('aimg'),(q[0]-z/2)*k,(q[1]-z/2)*k,z*k,z*k,0,0,112,112);g.strokeStyle='#ffd447';g.beginPath();g.moveTo(56,40);g.lineTo(56,72);g.moveTo(40,56);g.lineTo(72,56);g.stroke()};
+$('abox').onpointerup=$('abox').onpointercancel=()=>{if(A)A.i=-1;$('loupe').hidden=true};
+$('acancel').onclick=()=>$('adj').close();$('adone').onclick=()=>{const a=A;$('adj').close();a.done(a.q)};
+
+/* ---------- scan ---------- */
+let D={step:'start'},ac=null,found=[],prog=0;
+const setD=o=>{D={...D,...o};scan()};
+const fields=(c,p)=>`<label>Name<input id="${p}name" value="${esc(c.name)}" required maxlength="80"></label><div class="two"><label>Set<input id="${p}set" value="${esc(c.set)}" maxlength="80"></label><label>Number<input id="${p}number" value="${esc(c.number)}" maxlength="20"></label><label>Variant<select id="${p}variant">${opts([...new Set([...(K.by.get(c.cid)?.vars||[]),...VARS])],c.variant)}</select></label><label>Condition<select id="${p}cond">${opts(CONDS,c.cond||'Near mint')}</select></label></div>`;
+const read=p=>Object.fromEntries(['name','set','number','variant','cond'].map(k=>[k,$(p+k).value.trim()]));
+function links(c){const e=encodeURIComponent,v=['Normal','Holo','Other'].includes(c.variant)?'':c.variant,g=slabbed(c)?c.cond:'',n=[c.name,c.set,String(c.number||'').split('/')[0]].filter(Boolean).join(' ');
+  return`<div class="links">${[['TCGplayer','https://www.tcgplayer.com/search/pokemon/product?productLineName=pokemon&q='+e(n)],['eBay sold','https://www.ebay.com/sch/i.html?LH_Sold=1&LH_Complete=1&_nkw='+e(['pokemon',c.name,c.set,c.number,v,g].filter(Boolean).join(' '))],['PriceCharting','https://www.pricecharting.com/search-products?type=prices&q='+e('pokemon '+n)]].map(([t,u])=>`<a href="${esc(u)}" target="_blank" rel="noopener">${t}</a>`).join('')}</div>`}
+const row=(c,i,on)=>`<button type="button" data-pick="${i}" aria-pressed="${!!on}">${esc(c.name)}<span>${esc([c.set,c.number].filter(Boolean).join(' · '))}</span></button>`;
+function scan(){
+  const el=$('scan'),d=D,c=d.info||{},err=d.err?`<p class="err" role="alert">${esc(d.err)}</p>`:'',im=d.url?`<img src="${d.url}" alt="Your card photo">`:'';
+  if(d.step==='sweep')el.innerHTML=sweepHTML();
+  else if(d.step==='start')el.innerHTML=`<button class="frame" data-a="cam" aria-label="Scan a card">${im||I('<path d="M3 8V5a2 2 0 012-2h3M16 3h3a2 2 0 012 2v3M21 16v3a2 2 0 01-2 2h-3M8 21H5a2 2 0 01-2-2v-3M7 12h10"/>')}</button>${err}<button class="go" data-a="cam">Scan</button><div class="ics"><button data-a="lib">${IC.photo}Photo</button><button data-a="many">${IC.many}Page</button><button data-a="find">${IC.find}Search</button></div>${d.raw?'<button class="txt" data-a="line">Line up corners</button>':''}`;
+  else if(d.step==='busy')el.innerHTML=`<div class="frame busy">${im}</div><p class="soft" role="status" style="text-align:center">${esc(d.msg)}</p>${d.prog!=null?`<div class="prog"><i id="pg" style="width:${d.prog*100}%"></i></div>`:''}<button class="txt" data-a="stop">Cancel</button>`;
+  else if(d.step==='find')el.innerHTML=`<input id="fq" type="search" placeholder="Name, set or number" aria-label="Search all cards" autocomplete="off"><div class="pick" id="fr" hidden></div><p class="soft" id="fn"></p><div class="row"><button class="txt" data-a="edit">Type it in</button><button class="txt" data-a="${c.name?'back':'new'}">Cancel</button></div>`;
+  else if(d.step==='edit')el.innerHTML=`<form class="stage" style="width:100%">${fields(c,'e-')}<button class="go">Done</button><button type="button" class="txt" data-a="${c.name?'back':'new'}">Cancel</button></form>`;
+  else{const k=K.by.get(c.cid),v=d.price?.v??liveOf(c.cid,c.variant),own=k?qty(k):0;el.innerHTML=`<div class="frame done">${im||(k?face(k):'')}</div><div class="ttl"><h2>${esc(c.name)}</h2><p class="soft">${esc([c.set,c.number].filter(Boolean).join(' · '))}${own?`, own ${own}`:''}</p></div>
+    ${d.conf&&d.conf!=='high'?'<p class="err">Not sure about this one. Check it below.</p>':''}${err}
+    ${HOME||v?`<button class="amt num" data-a="setval">${v?usd(v):'Add value'}</button>`:'<button class="txt" data-a="setval">Add value</button>'}
+    ${k&&k.vars.length>1?`<div class="chips mid">${k.vars.slice(0,6).map(v=>`<button data-v="${esc(v)}" aria-pressed="${v===c.variant}">${esc(v)}</button>`).join('')}</div>`:''}
+    <button class="go" data-a="add"${d.saving?' disabled':''}>${d.saving?'Saving':'Add'}</button>
+    ${d.conf!=='high'&&d.alts?.length>1?`<div class="pick">${d.alts.slice(0,5).map((a,i)=>row(a,i,a.cid===c.cid)).join('')}</div>`:''}
+    <div class="ics"><button data-a="grade">${IC.grade}${d.grade?d.grade.overall:'Grade'}</button><button data-a="${d.conf==='high'&&d.alts?.length>1?'alts':'find'}">${IC.find}Wrong card</button><button data-a="cam">${IC.photo}Rescan</button></div>`}
+}
+const warm=()=>{Engine.load().catch(()=>{})},fresh=i=>({...i,cond:'Near mint',score:undefined});
+async function imgData(u){const b=await createImageBitmap(await(await fetch(u)).blob());return Engine.pixels(b,400)}
+async function settle(raw,m){ // close call between printings: compare the photo with each printing's picture
+  if(!HOME||m.confidence==='high'||m.list.length<2)return m;const L=await Promise.all(m.list.slice(0,8).map(async c=>{try{return{...c,look:Engine.alike(raw.im,raw.quad,await imgData(picURL(c.cid)))}}catch{return{...c,look:0}}}));if(!L.some(c=>c.look))return m;
+  const s=c=>c.score+c.look*6;L.sort((a,b)=>s(b)-s(a));return{list:L,confidence:L[0].look>.72&&L[0].look-Math.max(...L.slice(1).map(c=>c.look))>.1?'high':m.confidence}}
+async function doScan(file,o={}){
+  ac?.abort();ac=new AbortController();const me=ac;D={step:'busy',msg:'Getting ready',prog:0,grade:o.grade};scan();
+  try{const bmp=o.raw?null:await open(file);if(ac!==me)return;setD({url:o.raw?await flatURL(o.raw):URL.createObjectURL(file instanceof HTMLCanvasElement?await jpg(file,.8):file)});
+    const tick=setInterval(()=>{if(ac===me&&$('pg'))$('pg').style.width=prog*100+'%'},150);try{await Engine.load(v=>prog=v)}catch{throw fail('The scanner could not download. Check your connection.')}finally{clearInterval(tick)}
+    if(ac!==me)return;setD({msg:'Reading',prog:null});await new Promise(r=>setTimeout(r,30));
+    const r=o.raw?{im:o.raw.im,quad:o.raw.quad,ok:true,m:Engine.match(await Engine.read(o.raw.im,o.raw.quad,true))}:await Engine.scan(bmp,()=>ac===me&&setD({msg:'Looking closer'}));if(ac!==me)return;
+    const raw={im:r.im,quad:r.quad,ok:r.ok},url=await flatURL(raw);await catalog();const m=await settle(raw,r.m),l=m.list;if(ac!==me)return;if(l.length)HOME?.want?.([l[0].cid]);
+    if(!l.length||m.confidence==='low'&&l[0].score<3.5)return setD({step:'start',raw,url,err:"Couldn't read that card. Try more light."});
+    setD({step:'done',raw,url,alts:l,conf:m.confidence,info:fresh(l[0])})}catch(e){if(ac===me)setD({step:'start',err:oops(e)})}}
+async function add(){if(D.saving)return;setD({saving:true});await boot;const d=D;let photo=null;if(d.raw&&assets)try{photo=(await assets.upload(await flat(d.raw))).id}catch{toast('Saved without its photo.')}
+  const{note,score,look,...info}=d.info,c={id:Date.now().toString(36)+Math.random().toString(36).slice(2,7),...info,qty:1,paid:null,added:Date.now(),price:d.price||null,hist:[],grade:d.grade||null,photo};if(!photo&&d.url&&offline)c.local=d.url;
+  put(c);log(`Added ${c.name}`);D={step:'start'};scan();toast(c.name+' added')}
+const same=(o,v)=>{const n={...o,...v};if(['name','set','number'].some(k=>(o?.[k]||'')!==(v[k]||''))){delete n.cid;const c=cidOf(n);if(c)n.cid=c}return n}; // keeps the link to the card list honest after edits
+const askVal=(c,v,fn)=>{sheetHTML(`<h2>${esc(c.name)}</h2>${links(c)}<form id="vform" class="setval"><label>Value ($)<input id="s-val" inputmode="decimal" value="${esc(v??'')}" placeholder="0.00"></label><button class="go">Save</button></form>${v&&HOME?'<button class="txt" id="vlive">Use the live price</button>':''}`);$('vform').onsubmit=e=>{e.preventDefault();const n=pos($('s-val').value);$('sheet').close();fn(n?mine(n):null)};if($('vlive'))$('vlive').onclick=()=>{$('sheet').close();fn(null)}};
+$('scan').addEventListener('submit',e=>{e.preventDefault();const v=read('e-');if(v.name)setD({step:'done',conf:'high',err:'',info:same(D.info,v),price:null})});
+let ft;$('scan').addEventListener('input',e=>{if(e.target.id!=='fq')return;clearTimeout(ft);const q=e.target.value;ft=setTimeout(async()=>{try{found=await Engine.search(q)}catch{$('fn').textContent='The card list could not load.';return}const r=$('fr');if(!r||$('fq').value!==q)return;r.hidden=!found.length;r.innerHTML=found.map((c,i)=>row(c,i)).join('');$('fn').textContent=!found.length&&q.trim()?'No cards found.':''},180)});
+$('scan').onclick=e=>{const vv=e.target.closest('[data-v]')?.dataset.v;if(vv)return setD({info:{...D.info,variant:vv}});const k=e.target.closest('[data-pick]')?.dataset.pick;if(k!=null){const c=D.step==='find'?found[k]:D.alts[k];HOME?.want?.([c.cid]);return setD({step:'done',info:fresh(c),conf:'high',price:null,err:''})}
+  const a=e.target.closest('[data-a]')?.dataset.a;if(!a)return;({cam:()=>{warm();camera(doScan)},lib:()=>{warm();pick(0,doScan)},many:()=>{warm();sweepAsk()},find:()=>{Engine.cards().catch(()=>{});setD({step:'find',err:''});$('fq').focus()},alts:()=>setD({conf:'pick'}),
+  stop:()=>{ac?.abort();ac=null;D={step:'start'};scan()},line:()=>adjust(D.raw,q=>doScan(null,{raw:{im:D.raw.im,quad:q},grade:D.grade})),edit:()=>setD({step:'edit',err:''}),back:()=>setD({step:'done'}),setval:()=>askVal(D.info,D.price?.v,p=>setD({price:p})),add,swstop:()=>{ac?.abort();ac=null;D={step:'start'};scan()},swadd:sweepAdd,new:()=>{D={step:'start'};scan()},
+  grade:()=>{G={front:D.raw,fu:D.raw?D.url:'',draft:true,name:D.info.name};if(G.front)runGrade();else grade();go('grade')}})[a]?.()};
+
+/* ---------- grader ---------- */
+let G={};const setG=o=>{G={...G,...o};grade()},PARTS=['centering','corners','edges','surface'],SURF=[['clean','Clean'],['light','Light marks'],['heavy','Scratched'],['crease','Creased']];
+const report=(r,u,live)=>`<div class="slab"><div class="lab"><p class="num">${esc(r.overall)}</p><p>${esc(r.low)}–${esc(r.high)}<br>${esc(r.confidence)} confidence</p></div><div class="sub">
+  ${u&&r.lines?.some(Boolean)?`<div class="cent"><img src="${esc(u)}" alt="Measured borders">${r.lines.map((v,i)=>v?`<i style="${['left','right','top','bottom'][i]}:${+v*100}%;${i<2?'top:0;bottom:0;width:2px':'left:0;right:0;height:2px'}"></i>`:'').join('')}</div>`:''}
+  ${PARTS.map(k=>`<div><h3><span>${k[0].toUpperCase()+k.slice(1)}${r[k].note?` <small>${esc(r[k].note)}</small>`:''}</span><span class="num">${r[k].score==null?'–':esc(r[k].score)}</span></h3>${k==='surface'&&live?`<div class="chips">${SURF.map(([v,t])=>`<button data-sf="${v}" aria-pressed="${v===G.surf}">${t}</button>`).join('')}</div>`:`<div class="bar"><i style="width:${(+r[k].score||0)*10}%"></i></div>`}</div>`).join('')}
+  ${r.defects?.length?`<p class="soft">Wear: ${esc(r.defects.join(', '))}</p>`:''}</div></div>${r.warn?`<p class="err">${esc(r.warn)}</p>`:''}<p class="soft">An estimate, not an official grade.</p>`;
+function grade(){const g=G,err=g.err?`<p class="err" role="alert">${esc(g.err)}</p>`:'',slot=(k,u,t)=>`<div><button class="frame slot" data-s="${k}" aria-label="${t} photo">${u?`<img src="${esc(u)}" alt="${t}">`:`<span>${t}</span>`}</button>${g[k]?`<button class="txt" data-l="${k}" style="width:100%">Corners</button>`:''}</div>`;
+  $('grade').innerHTML=`<div class="crumb"><button data-a="leave" aria-label="Back">‹</button><div><h2>${esc(g.name||'Grade')}</h2></div></div>${g.res?report(g.res,g.fu,true):''}<div class="slots">${slot('front',g.fu,'Front')}${slot('back',g.bu,'Back')}</div>${err}`}
+function runGrade(){const g=G,bad=['front','back'].find(k=>g[k]?.ok===false);if(!g.front)return grade();if(bad)return setG({res:null,err:`Line up the corners of the ${bad} first.`});
+  const f=Engine.measure(g.front.im,g.front.quad),b=g.back?Engine.measure(g.back.im,g.back.quad):null,r=Engine.grade(f,b,g.surf);setG({res:r,err:''});if(G.id){const c=cards.find(x=>x.id===G.id);if(c)put({...c,grade:r})}else if(G.draft){D.grade=r;scan()}}
+async function side(k,f){try{const r=Engine.find(await open(f),2600),s={im:r.im,quad:r.quad,ok:r.ok};await setSide(k,s);if(!s.ok)adjust(s,q=>setSide(k,{...s,quad:q,ok:true}))}catch(x){setG({err:oops(x)})}}
+const setSide=async(k,s)=>{G={...G,[k]:s,[k==='front'?'fu':'bu']:await flatURL(s),err:''};runGrade()};
+$('grade').onclick=e=>{const s=e.target.closest('[data-s]')?.dataset.s,l=e.target.closest('[data-l]')?.dataset.l,f=e.target.closest('[data-sf]')?.dataset.sf,a=e.target.closest('[data-a]')?.dataset.a;if(f){G.surf=f;return runGrade()}
+  if(l)return adjust(G[l],q=>setSide(l,{...G[l],quad:Engine.refine(G[l].im,q,.006),ok:true}));if(s)return HOME?camera(x=>side(s,x)):pick(0,x=>side(s,x));if(a==='leave'){const{id,draft}=G;G={};grade();if(id){go('cards');detail(id)}else go(draft?'scan':'more')}};
+
+/* ---------- card details ---------- */
+let cur=null;
+function detail(id){const c=cards.find(x=>x.id===id);if(!c)return;cur=id;const v=val(c),live=!c.price?.v&&v;
+  $('det').innerHTML=`<div class="dhead">${pic(c)}<h2>${esc(c.name)}</h2><p class="soft">${esc([c.set,c.number].filter(Boolean).join(' · '))}</p><button class="amt num" data-a="val">${v?usd(v):'Add value'}</button>${c.paid&&v?`<p class="${v>=c.paid?'up':'down'}">${v>=c.paid?'+':'−'}${usd(Math.abs(v-c.paid))}</p>`:''}</div>
+  <div class="ics"><button data-a="grade">${IC.grade}${c.grade?'Grade '+esc(c.grade.overall):'Grade'}</button><button data-a="page"${cidOf(c)?'':' disabled'}>${IC.many}Variants</button><button data-a="edit">${IC.tune}Edit</button></div>
+  <form id="df" hidden style="display:grid;gap:12px">${fields(c,'d-')}<div class="two"><label>Quantity<input id="d-qty" type="number" min="1" max="999" value="${esc(c.qty||1)}"></label><label>Paid ($)<input id="d-paid" inputmode="decimal" value="${esc(c.paid??'')}"></label><label>From<input id="d-from" maxlength="80" value="${esc(c.from||'')}"></label><label>Date<input id="d-when" type="date" value="${esc(c.when||'')}"></label></div><label>Notes<textarea id="d-note" rows="2" maxlength="1000">${esc(c.note||'')}</textarea></label><button class="go">Save</button><button type="button" class="txt" data-a="del">Remove card</button></form>
+  ${c.grade?`<details><summary>Grade details</summary>${report(c.grade,src(c))}</details>`:''}`;if(!$('dlg').open)$('dlg').showModal();$('dlg').scrollTop=0}
+$('det').addEventListener('submit',e=>{e.preventDefault();const c=cards.find(x=>x.id===cur),v=read('d-'),o={...same(c,{...v,name:v.name||c.name}),from:$('d-from').value.trim(),when:$('d-when').value,note:$('d-note').value.trim(),qty:Math.max(1,Math.min(999,Math.round(+$('d-qty').value)||1)),paid:pos($('d-paid').value)};put(o);detail(o.id);toast('Saved')});
+$('det').onclick=async e=>{const a=e.target.closest('[data-a]')?.dataset.a,c=cards.find(x=>x.id===cur);if(!a||!c)return;if(a==='edit'){$('df').hidden=!$('df').hidden}if(a==='del'){$('dlg').close();drop(c)}if(a==='page'){$('dlg').close();catalog().then(()=>openCard(cidOf(c)))}
+  if(a==='val')askVal(c,c.price?.v,p=>{put({...c,price:p});if(p)log(`${c.name} valued at ${usd(p.v)}`);detail(c.id)});
+  if(a==='grade'){let f=null;try{const r=await fetch(src(c));if(r.ok){const im=Engine.pixels(await createImageBitmap(await r.blob()),2000),w=im.width,h=im.height;f={im,quad:[[0,0],[w,0],[w,h],[0,h]],ok:Math.abs(w/h-.716)<.01}}}catch{}G={id:c.id,name:c.name,front:f,fu:f?src(c):''};$('dlg').close();f?runGrade():grade();go('grade')}};
+for(const d of['dlg','sheet'])$(d).onclick=e=>{if(e.target===$(d))$(d).close()};$('dlg').addEventListener('close',()=>{if(!$('sheet').open)document.body.append($('toast'))});
+
+/* ---------- tabs ---------- */
+let tab='cards';const TABS=['cards','browse','scan','near','lists','more','grade'];
+function go(t){tab=t;for(const k of TABS)if($('v-'+k))$('v-'+k).hidden=k!==t;$('top').hidden=t!=='cards';document.querySelectorAll('nav button').forEach(b=>b.dataset.go===t?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));paint();if(t==='near')window.nearby?.();scrollTo(0,0)}
+document.addEventListener('click',e=>{const t=e.target.closest('[data-go]')?.dataset.go;if(!t)return;if(t===tab&&NAV[t])NAV[t].length=1;go(t)});
+addEventListener('claude:export',e=>e.detail.setRows('#grid',cards.map(c=>({Name:c.name,Set:c.set||'',Number:c.number||'',Condition:c.cond||'',Quantity:String(c.qty||1),Value:usd(val(c)),Grade:String(c.grade?.overall??'')}))));
+window.claude?.hot?.snapshot?.(()=>({tab}));

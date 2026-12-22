@@ -1,0 +1,8 @@
+dist/
+*.keystore
+*.jks
+key.txt
+.env
+storage/
+__pycache__/
+_t.html
