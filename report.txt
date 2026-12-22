@@ -1,0 +1,38 @@
+20724 of 20776 pictures 89 s; missing [('ecard2-67', 'HTTP Error 404: Not Found'), ('ex5-102', 'HTTP Error 404: Not Found'), ('hsp-HGSS18', 'HTTP Error 404: Not Found'), ('mcd14-1', 'HTTP Error 404: Not Found'), ('mcd14-2', 'HTTP Error 404: Not Found'), ('mcd14-3', 'HTTP Error 404: Not Found'), ('mcd14-4', 'HTTP Error 404: Not Found'), ('mcd14-5', 'HTTP Error 404: Not Found'), ('mcd14-6', 'HTTP Error 404: Not Found'), ('mcd14-7', 'HTTP Error 404: Not Found'), ('mcd14-8', 'HTTP Error 404: Not Found'), ('mcd14-9', 'HTTP Error 404: Not Found')]
+spread [31.1 25.2 22.9] [4.08 3.28 2.75]
+ordinary exact 97.8 in first 5 100.0 right name 99.98
+  score>0.45 lead>0.05: answers 100.0%, wrong picture 0.000%
+  score>0.45 lead>0.08: answers 99.8%, wrong picture 0.000%
+  score>0.45 lead>0.12: answers 99.4%, wrong picture 0.000%
+  score>0.5 lead>0.05: answers 100.0%, wrong picture 0.000%
+  score>0.5 lead>0.08: answers 99.8%, wrong picture 0.000%
+  score>0.5 lead>0.12: answers 99.4%, wrong picture 0.000%
+  score>0.55 lead>0.05: answers 100.0%, wrong picture 0.000%
+  score>0.55 lead>0.08: answers 99.8%, wrong picture 0.000%
+  score>0.55 lead>0.12: answers 99.4%, wrong picture 0.000%
+  score>0.6 lead>0.05: answers 100.0%, wrong picture 0.000%
+  score>0.6 lead>0.08: answers 99.8%, wrong picture 0.000%
+  score>0.6 lead>0.12: answers 99.4%, wrong picture 0.000%
+  score>0.65 lead>0.05: answers 99.7%, wrong picture 0.000%
+  score>0.65 lead>0.08: answers 99.6%, wrong picture 0.000%
+  score>0.65 lead>0.12: answers 99.2%, wrong picture 0.000%
+  scores right [0.71 0.81 0.9  0.94] wrong 0
+hard exact 96.98 in first 5 99.78 right name 99.32
+  score>0.45 lead>0.05: answers 98.2%, wrong picture 0.076%
+  score>0.45 lead>0.08: answers 97.2%, wrong picture 0.000%
+  score>0.45 lead>0.12: answers 95.3%, wrong picture 0.000%
+  score>0.5 lead>0.05: answers 98.1%, wrong picture 0.076%
+  score>0.5 lead>0.08: answers 97.2%, wrong picture 0.000%
+  score>0.5 lead>0.12: answers 95.3%, wrong picture 0.000%
+  score>0.55 lead>0.05: answers 97.7%, wrong picture 0.051%
+  score>0.55 lead>0.08: answers 97.0%, wrong picture 0.000%
+  score>0.55 lead>0.12: answers 95.2%, wrong picture 0.000%
+  score>0.6 lead>0.05: answers 96.8%, wrong picture 0.026%
+  score>0.6 lead>0.08: answers 96.3%, wrong picture 0.000%
+  score>0.6 lead>0.12: answers 94.8%, wrong picture 0.000%
+  score>0.65 lead>0.05: answers 94.6%, wrong picture 0.026%
+  score>0.65 lead>0.08: answers 94.3%, wrong picture 0.000%
+  score>0.65 lead>0.12: answers 93.1%, wrong picture 0.000%
+  scores right [0.54 0.66 0.82 0.9 ] wrong [0.54 0.7  0.71]
+cards with a lookalike printing 2606 most 39
+size 2119348
