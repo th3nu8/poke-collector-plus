@@ -23,5 +23,5 @@ The IPA is unsigned. Sideloadly or AltStore signs it with your Apple ID when ins
 
 ## Credits
 
-Card data: Pokémon TCG Data, TCGdex (MIT), PokeAPI. Text reading: Tesseract.js (Apache 2.0). Map: Leaflet, © OpenStreetMap contributors. Fonts: Red Hat Display and Text (OFL).
+Card data: Pokémon TCG Data, TCGdex (MIT), PokeAPI. Text reading: Tesseract.js (Apache 2.0). Stores: © OpenStreetMap contributors. Fonts: Red Hat Display and Text (OFL).
 Unofficial fan app, not connected to Nintendo, Creatures, GAME FREAK or The Pokémon Company.

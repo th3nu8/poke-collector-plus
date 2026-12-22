@@ -143,12 +143,11 @@ public class MainActivity extends Activity {
         } catch (Exception e) { throw new IllegalStateException(e); }
     }
 
-    /** A card picture or map piece from the server, kept on the phone. Map pieces are refreshed after a week. */
+    /** A card picture from the server, kept on the phone. */
     private WebResourceResponse picture(String path, String token) throws IOException {
         File d = new File(getCacheDir(), "cards"), f = new File(d, sha(path));
         d.mkdirs();
-        boolean old = path.startsWith("/tile/") && System.currentTimeMillis() - f.lastModified() > 604800000L;
-        if (!f.exists() || old) {
+        if (!f.exists()) {
             try {
                 byte[] b = fetch(server + path, token, 6000000);
                 File t = File.createTempFile("get", null, d);
@@ -180,7 +179,7 @@ public class MainActivity extends Activity {
             try {
                 if (p.equals("/srv")) {
                     String path = String.valueOf(u.getQueryParameter("p")), token = String.valueOf(u.getQueryParameter("t"));
-                    if (!path.matches("/(img|tile)/[A-Za-z0-9%~_./:!-]{1,200}") || path.contains("..") || !token.matches("[A-Za-z0-9_-]{20,100}")) return none(403);
+                    if (!path.matches("/img/[A-Za-z0-9%~_./:!-]{1,200}") || path.contains("..") || !token.matches("[A-Za-z0-9_-]{20,100}")) return none(403);
                     return picture(path, token);
                 }
                 if (p.equals("/")) p = "/index.html";

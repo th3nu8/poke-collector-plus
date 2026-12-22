@@ -55,14 +55,28 @@ const flatURL=async s=>URL.createObjectURL(await flat(s,500));
 let onpick=null;function pick(cam,fn){onpick=fn;const f=$(cam?'cam':'lib');f.value='';f.click()}
 $('cam').onchange=$('lib').onchange=e=>{const f=e.target.files[0];if(f&&onpick)onpick(f)};
 
-/* live camera: outlines the card and takes the picture by itself once it holds still */
+/* live camera: a card-shaped frame to line up with, and it takes the picture by itself once the card sits in it and holds still */
 let CAM=null;
+function frameIn(W,H){const b=$('live').getBoundingClientRect(),k=Math.max(b.width/W,b.height/H)||1,vw=b.width/k,vh=b.height/k,w=Math.min(vw*.68,vh*.58*.716),h=w/.716,x=(W-w)/2,y=(H-h)/2-vh*.03;return{x,y,w,h}} // in picture pixels, whatever part of the picture the screen shows
+function lineUp(q,F){ // what to do next, or '' when the card is lined up; q runs clockwise from the top left
+  const d=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),T=d(q[0],q[1]),R=d(q[1],q[2]),B=d(q[2],q[3]),L=d(q[3],q[0]),w=(T+B)/2,h=(L+R)/2,size=Math.sqrt(w*h/(F.w*F.h)),mx=(q[0][0]+q[1][0]+q[2][0]+q[3][0])/4-F.x-F.w/2,my=(q[0][1]+q[1][1]+q[2][1]+q[3][1])/4-F.y-F.h/2;
+  if(size<.74)return'Move closer';if(size>1.15)return'Move back';
+  const top=Math.atan2(q[1][1]+q[2][1]-q[0][1]-q[3][1],q[1][0]+q[2][0]-q[0][0]-q[3][0]);if(Math.abs(top)>.13)return'Straighten the card';
+  if(Math.max(T/B,B/T,L/R,R/L)>1.075||w/h<.66||w/h>.775)return'Hold the phone flat';
+  return Math.abs(mx)>F.w*.13||Math.abs(my)>F.h*.11?'Center the card':''}
 async function camera(fn){if(!navigator.mediaDevices?.getUserMedia||!HOME)return pick(1,fn);let st;try{st=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:2560},height:{ideal:1440}}})}catch{return pick(1,fn)}
-  const v=$('vid');v.srcObject=st;CAM={st,fn,last:null,still:0,busy:false};$('live').showModal();await v.play().catch(()=>{});tickCam()}
+  const v=$('vid');$('vhint').textContent='';$('vsvg').innerHTML='';v.srcObject=st;CAM={st,fn,last:null,still:0,busy:false};$('live').showModal();await v.play().catch(()=>{});tickCam()}
 function stopCam(){CAM?.st.getTracks().forEach(t=>t.stop());CAM=null;$('vid').srcObject=null;if($('live').open)$('live').close()}
-function shoot(){const v=$('vid'),c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);const f=CAM.fn;stopCam();f(c)}
-function tickCam(){if(!CAM)return;const v=$('vid'),me=CAM;if(v.videoWidth){const c=document.createElement('canvas'),k=420/Math.max(v.videoWidth,v.videoHeight);c.width=v.videoWidth*k|0;c.height=v.videoHeight*k|0;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(v,0,0,c.width,c.height);const f=Engine.locate(g.getImageData(0,0,c.width,c.height)),s=$('vsvg');s.setAttribute('viewBox',`0 0 ${c.width} ${c.height}`);
-    let d=1;if(f.ok&&me.last)d=Math.max(...f.quad.map((p,i)=>Math.hypot(p[0]-me.last[i][0],p[1]-me.last[i][1])))/c.width;me.still=f.ok&&d<.018?me.still+1:0;me.last=f.ok?f.quad:null;s.innerHTML=f.ok?`<polygon points="${f.quad.map(p=>p.join()).join(' ')}" class="${me.still?'lock':''}"/>`:'';if(me.still>=3)return shoot()}
+function shoot(){const v=$('vid'),c=document.createElement('canvas');let x=0,y=0,w=v.videoWidth,h=v.videoHeight;if(!w)return;
+  if(CAM.ok){const F=frameIn(w,h),m=F.w*.3;x=Math.max(0,F.x-m|0);y=Math.max(0,F.y-m|0);w=Math.min(w-x,F.w+m*2|0);h=Math.min(h-y,F.h+m*2|0)} // lined up: keep just the card and a margin, so more of the detail goes to the card
+  c.width=w;c.height=h;c.getContext('2d').drawImage(v,x,y,w,h,0,0,w,h);const f=CAM.fn;stopCam();f(c)}
+function drawCam(W,H,q,ok,lock){const F=frameIn(W,H),r=F.w*.045,a=F.w*.13,X=F.x+F.w,Y=F.y+F.h,s=$('vsvg');s.setAttribute('viewBox',`0 0 ${W} ${H}`);
+  const box=`M${F.x+r} ${F.y}H${X-r}a${r} ${r} 0 0 1 ${r} ${r}V${Y-r}a${r} ${r} 0 0 1 ${-r} ${r}H${F.x+r}a${r} ${r} 0 0 1 ${-r} ${-r}V${F.y+r}a${r} ${r} 0 0 1 ${r} ${-r}z`;
+  const brk=`M${F.x} ${F.y+a}V${F.y+r}a${r} ${r} 0 0 1 ${r} ${-r}H${F.x+a}M${X-a} ${F.y}H${X-r}a${r} ${r} 0 0 1 ${r} ${r}V${F.y+a}M${X} ${Y-a}V${Y-r}a${r} ${r} 0 0 1 ${-r} ${r}H${X-a}M${F.x+a} ${Y}H${F.x+r}a${r} ${r} 0 0 1 ${-r} ${-r}V${Y-a}`;
+  s.innerHTML=`<path class="shade" d="M0 0H${W}V${H}H0z${box}"/>${q&&!ok?`<polygon points="${q.map(p=>p.join()).join(' ')}" style="stroke-width:${F.w*.008}"/>`:''}<path class="brk${ok?' lock':''}" d="${brk}" stroke-width="${F.w*(lock?.03:.02)}"/>`}
+function tickCam(){if(!CAM)return;const v=$('vid'),me=CAM;if(v.videoWidth){const c=document.createElement('canvas'),k=420/Math.max(v.videoWidth,v.videoHeight);c.width=v.videoWidth*k|0;c.height=v.videoHeight*k|0;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(v,0,0,c.width,c.height);const f=Engine.locate(g.getImageData(0,0,c.width,c.height)),q=f.ok?f.quad:null,say=q?lineUp(q,frameIn(c.width,c.height)):'Fit the card in the frame';
+    let d=1;if(q&&me.last)d=Math.max(...q.map((p,i)=>Math.hypot(p[0]-me.last[i][0],p[1]-me.last[i][1])))/c.width;me.ok=!say;me.still=me.ok&&d<.018?me.still+1:0;me.last=q;drawCam(c.width,c.height,q,me.ok,me.still>0);
+    const t=say||'Hold still';if(!say||t===me.next||!$('vhint').textContent){if($('vhint').textContent!==t)$('vhint').textContent=t}me.next=t;if(me.still>=3)return shoot()}
   setTimeout(tickCam,90)}
 $('snap').onclick=()=>CAM&&shoot();$('camx').onclick=stopCam;$('live').addEventListener('close',()=>CAM&&stopCam());
 

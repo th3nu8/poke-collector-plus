@@ -45,7 +45,7 @@ const prices=async()=>{const r=await fetch(SERVER+'/api/prices',{headers:H()});i
 const start=()=>{sync();prices().catch(()=>{});call('GET','me').then(m=>PCP.ebay=m.ebay).catch(()=>{})};
 
 /* ---- what the app sees ---- */
-window.PCP={app:true,name:'',ebay:false,photo,pic:c=>via('/img/'+encodeURIComponent(c)),tile:(z,x,y)=>via(`/tile/${z}/${x}/${y}`),signout:leave};
+window.PCP={app:true,name:'',ebay:false,photo,pic:c=>via('/img/'+encodeURIComponent(c)),signout:leave};
 const b64=b=>new Promise((y,n)=>{const r=new FileReader();r.onload=()=>y(r.result.split(',')[1]);r.onerror=n;r.readAsDataURL(b)});
 const N={user:{id:async()=>'me'},db:{collection:p=>({onSnapshot:f=>{subs.push({k:kind(p),f});if(loaded)setTimeout(()=>f(snap(kind(p))));return()=>{}}}),doc:p=>({set:d=>change(key(p),d),delete:()=>change(key(p),null)})},
   assets:{upload:async b=>{const id=[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,'0')).join('');await put('photos',id,b);urls.set(id,URL.createObjectURL(b));dirty.add('photo/'+id);await mark();return{id}},delete:async id=>{await del('photos',id);urls.delete(id);dirty.delete('photo/'+id);await mark();call('DELETE','photos/'+id).catch(()=>{})}},

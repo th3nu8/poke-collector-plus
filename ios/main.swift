@@ -57,13 +57,12 @@ final class Files: NSObject, WKURLSchemeHandler {
         if url.path == "/srv" {
             let q = parts.queryItems ?? []
             guard let path = q.first(where: { $0.name == "p" })?.value, let token = q.first(where: { $0.name == "t" })?.value,
-                  path.range(of: "^/(img|tile)/[A-Za-z0-9%~_./:!-]{1,200}$", options: .regularExpression) != nil, !path.contains(".."),
+                  path.range(of: "^/img/[A-Za-z0-9%~_./:!-]{1,200}$", options: .regularExpression) != nil, !path.contains(".."),
                   token.range(of: "^[A-Za-z0-9_-]{20,100}$", options: .regularExpression) != nil, let to = URL(string: server + path) else { return answer(task, 403, "text/plain", Data()) }
             let name = SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined()
             let file = cache.appendingPathComponent(name)
             let saved = try? Data(contentsOf: file)
-            let made = (try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate]) as? Date ?? .distantPast
-            if let saved = saved, !path.hasPrefix("/tile/") || Date().timeIntervalSince(made) < 604_800 { return answer(task, 200, kind(saved), saved, "max-age=604800") }
+            if let saved = saved { return answer(task, 200, kind(saved), saved, "max-age=604800") }
             var ask = URLRequest(url: to)
             ask.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
             session.dataTask(with: ask) { [weak self] body, response, _ in
