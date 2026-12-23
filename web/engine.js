@@ -235,41 +235,7 @@ async function quick(bmp){await Promise.all([cards(),looks()]);const im=pixels(b
   let r=recognize(im,qs);if(!likely(r)){const f=locate(pixels(bmp,700)),z=W/Math.min(W,Math.round(700*W/Math.max(W,H)));if(f.ok)r=recognize(im,[f.quad.map(p=>[p[0]*z,p[1]*z])])}if(!likely(r))return null;
   const big=pixels(bmp,2600),z=big.width/W;return{im:big,quad:edge(big,r.quad.map(p=>[p[0]*z,p[1]*z]),r.i),ok:true,i:r.i}}
 
-/* ---- condition, measured from pixels ---- */
-function measure(im,q){
-  const W=900,H=1257,c=warp(im,q,W,H),d=c.data,at=(x,y)=>(y*W+x)*4,sides=[],max=Math.round(W*.15),px=(s,k,p)=>s===0?at(p,k):s===1?at(W-1-p,k):s===2?at(k,p):at(k,H-1-p);
-  const width=(Math.hypot(q[1][0]-q[0][0],q[1][1]-q[0][1])+Math.hypot(q[2][0]-q[3][0],q[2][1]-q[3][1]))/2;
-  for(let s=0;s<4;s++){const len=s<2?H:W,hits=[],cols=[];let n=0;
-    for(let k=Math.round(len*.12);k<len*.88;k+=4){n++;const ref=[0,1,2].map(o=>{const v=[];for(let j=-6;j<=6;j+=3)for(const p of[11,14,17,20])v.push(d[px(s,k+j,p)+o]);return med(v)});cols.push(ref);
-      let prev=0,f=null;for(let p=12;p<max;p++){let v=0;for(let o=0;o<3;o++){let m=0;for(let j=-1;j<=1;j++)m+=d[px(s,k+j,p)+o];v+=Math.abs(m/3-ref[o])}if(v>40&&p>14){let ok=0;for(let z=1;z<=6;z++){let w=0;for(let o=0;o<3;o++)w+=Math.abs(d[px(s,k,Math.min(max,p+z))+o]-ref[o]);if(w>34)ok++}if(ok>=4){f=p-1+(40-prev)/Math.max(1,v-prev);break}}prev=v}
-      if(f!=null)hits.push([k,f])}
-    let v=null,fit=0;if(hits.length>n*.45){let A=0,B=med(hits.map(h=>h[1])),r;for(let i=0;i<8;i++){r=hits.map(([k,f])=>Math.abs(f-A*(k-len/2)-B));const z=Math.max(.8,med(r)*1.5);let sw=0,sx=0,sy=0,xx=0,xy=0;hits.forEach(([k,f],j)=>{const w=1/(1+(r[j]/z)**4),x=k-len/2;sw+=w;sx+=w*x;sy+=w*f;xx+=w*x*x;xy+=w*x*f});A=(sw*xy-sx*sy)/(sw*xx-sx*sx||1);B=(sy-A*sx)/sw}
-      fit=r.filter(x=>x<2.5).length/n;if(fit>.42&&B>13&&Math.abs(A)*len<16)v=B}
-    sides.push({v,fit,ref:[0,1,2].map(o=>med(cols.map(c=>c[o])))})}
-  const[L,R,T,B]=sides.map(s=>s.v),pct=(a,b)=>a&&b?Math.round(a/(a+b)*1000)/10:null,chr=(r,i=0)=>Math.max(r[i],r[i+1],r[i+2])-Math.min(r[i],r[i+1],r[i+2]),lum=(r,i=0)=>r[i]*.3+r[i+1]*.59+r[i+2]*.11;
-  const C=med(sides.map(s=>chr(s.ref))),coloured=C>42,rad=W*.05;
-  // wear: pixels near the rim that turned paler than the same rim a little further along
-  const strip=(s,k0,k1)=>{const len=s<2?H:W,loc=[];let n=0,w=0;for(let k=k0;k<k1;k+=1){const kk=Math.min(len-70,Math.max(70,k));loc[k]??=k%12===0||k===k0?[0,1,2].map(o=>{const v=[];for(let j=-48;j<=48;j+=12)for(const p of[13,17,21])v.push(d[px(s,Math.min(len-20,Math.max(20,kk+j)),p)+o]);return med(v)}):loc[k-1];const ref=loc[k],rc=chr(ref),rl=lum(ref);
-      for(let p=3;p<13;p++){const a=Math.min(k,len-1-k);if(a<rad&&p<rad&&Math.hypot(rad-a,rad-p)>rad-3)continue;const i=px(s,k,p),l=lum(d,i),h=chr(d,i);n++;if(coloured?h<rc*.62&&l>rl*.86:l>rl+17&&h<34)w++}}return n?w/n:0};
-  const z=Math.round(W*.09),cn=[[0,0],[1,0],[0,1],[1,1]].map(([r,b])=>(strip(r?1:0,b?H-z:2,b?H-2:z)+strip(b?3:2,r?W-z:2,r?W-2:z))/2),edges=[strip(0,z,H-z),strip(1,z,H-z),strip(2,z,W-z),strip(3,z,W-z)];
-  let lap=0,n=0,gl=0;for(let y=2;y<H-2;y+=2)for(let x=2;x<W-2;x+=2){const i=at(x,y),v=4*d[i+1]-d[i-3]-d[i+5]-d[i+1-W*4]-d[i+1+W*4];lap+=v*v;n++;if(d[i]>250&&d[i+1]>250&&d[i+2]>250)gl++}
-  return{lr:pct(L,R),tb:pct(T,B),lines:[L,R,T,B].map((v,i)=>v?v/(i<2?W:H):null),corners:cn,edges,coloured,sharp:lap/n,glare:gl/n,width};
-}
-const curve=(v,P)=>{if(v<=P[0][0])return P[0][1];for(let i=1;i<P.length;i++)if(v<=P[i][0]){const[a,s]=P[i-1],[b,t]=P[i];return s+(t-s)*(v-a)/(b-a)}return P.at(-1)[1]};
-const FC=[[54,10],[55.5,9.6],[60.5,8.8],[65.5,7.8],[70.5,6.8],[80.5,5.8],[85.5,4.8],[92,3]],BC=[[74,10],[76,9.6],[91,8.6],[96,5]],WC=[[.008,10],[.025,9.2],[.06,8.2],[.12,7],[.22,5.8],[.38,4.4],[.6,3]],WE=[[.004,10],[.014,9.2],[.035,8.2],[.075,7],[.15,5.8],[.3,4.4],[.5,3]],half=x=>Math.max(1,Math.min(10,Math.round(x*2)/2));
-function grade(f,b,surface){
-  const off=m=>[m.lr,m.tb].filter(x=>x!=null).map(x=>Math.max(x,100-x)),both=[f,b].filter(Boolean),fo=off(f),bo=b?off(b):[],wm=(k,m)=>Math.max(...m[k])*.6+m[k].reduce((a,x)=>a+x,0)/4*.4,side=(k,P)=>Math.min(...both.map(m=>curve(wm(k,m),P)));
-  let cen=fo.length?curve(Math.max(...fo),FC):null;if(cen!=null&&bo.length)cen=Math.min(cen,curve(Math.max(...bo),BC));if(fo.length===1)cen=Math.min(cen,9);
-  const co=side('corners',WC),ed=side('edges',WE),su={clean:10,light:8,heavy:6,crease:4}[surface]??null,P=[cen,co,ed,su].filter(x=>x!=null).sort((a,b)=>a-b),avg=P.reduce((a,x)=>a+x,0)/P.length;
-  const o=half(Math.min(P[0]*.72+avg*.28,P[0]+1,9.5)),names=['top left','top right','bottom left','bottom right'],sn=['left','right','top','bottom'],def=[];
-  both.forEach((m,i)=>{const s=i?'Back':'Front';m.corners.forEach((v,j)=>v>.05&&def.push([v,`${s} ${names[j]} corner`]));m.edges.forEach((v,j)=>v>.03&&def.push([v*1.5,`${s} ${sn[j]} edge`]))});
-  const weak=[!b,fo.length<2,su==null,!f.coloured,Math.min(...both.map(m=>m.width))<700,Math.min(...both.map(m=>m.sharp))<60,Math.max(...both.map(m=>m.glare))>.06].filter(Boolean).length,sp=weak>=3?1.5:1,pc=x=>`${Math.round(x)}/${100-Math.round(x)}`;
-  const warn=Math.min(...both.map(m=>m.sharp))<60?'Blurry photo. Retake it for a better read.':Math.max(...both.map(m=>m.glare))>.06?'Glare on the card may look like wear.':Math.min(...both.map(m=>m.width))<700?'Get closer for a better read.':'';
-  return{overall:o,low:half(o-sp),high:half(Math.min(10,o+sp)),confidence:weak>=3?'Low':weak?'Medium':'High',engine:'device',
-    centering:{score:cen==null?null:half(cen),note:fo.length?[f.lr!=null&&pc(f.lr)+' across',f.tb!=null&&pc(f.tb)+' down'].filter(Boolean).join(', '):'No even border to measure'},corners:{score:half(co),note:''},edges:{score:half(ed),note:''},surface:{score:su,note:''},
-    defects:def.sort((x,y)=>y[0]-x[0]).slice(0,4).map(x=>x[1]),warn,tip:'',lines:f.lines,back:!!b,t:Date.now()};
-}
 function alike(im,q,ref){ // how closely a photo matches a card picture, 0 to 1: colours compared cell by cell, lighting evened out
   const X=18,Y=25,a=warp(im,q,X*6,Y*6),w=ref.width,h=ref.height,b=warp(ref,[[0,0],[w,0],[w,h],[0,h]],X*6,Y*6),cells=m=>{const o=[];for(let c=0;c<3;c++){const v=[];for(let y=1;y<Y-1;y++)for(let x=1;x<X-1;x++){let s=0;for(let j=0;j<6;j++)for(let i=0;i<6;i++)s+=m.data[((y*6+j)*X*6+x*6+i)*4+c];v.push(s/36)}const n=v.length,u=v.reduce((p,z)=>p+z,0)/n,d=Math.sqrt(v.reduce((p,z)=>p+(z-u)**2,0)/n)||1;o.push(...v.map(z=>(z-u)/d))}return o},A=cells(a),B=cells(b);return Math.max(0,A.reduce((s,v,i)=>s+v*B[i],0)/A.length)}
-return{edge,look,looks,openLooks,levels,outlines,recognize,sure,likely,prints,tell,card,alike,pixels,findCard,locate,refine,find,split,scan,warp,canvas,load,cards,read,match,search,measure,grade};
+return{edge,look,looks,openLooks,levels,outlines,recognize,sure,likely,prints,tell,card,alike,pixels,findCard,locate,refine,find,split,scan,warp,canvas,load,cards,read,match,search};
 })();
