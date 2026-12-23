@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  VERSION_NAME: 1.6.${{ github.run_number }}
+  VERSION_NAME: 1.7.${{ github.run_number }}
 jobs:
   ios:
     runs-on: macos-15
